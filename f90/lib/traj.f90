@@ -82,27 +82,45 @@ module mod_traj
     subroutine read_ctrl_trajopt(iunit, trajopt, myrank)
       implicit none
 
+      ! upper limit and string length of molinfo in trajopt_param
+      ! (one more element is kept to detect too many entries)
+      integer, parameter :: MaxNamelistMolinfo = 1000
+      integer, parameter :: NamelistMolinfoLen = 512
+
       integer,           intent(in)  :: iunit
       type(s_trajopt),   intent(out) :: trajopt
       integer, optional, intent(in)  :: myrank
 
-      real(8)                             :: dt               = 0.0d0
-      character(len=MaxChar), allocatable :: molinfo(:)
-      character(len=MaxChar)              :: molinfo_refu     = ""
-      character(len=MaxChar)              :: molinfo_refv     = ""
+      real(8)                          :: dt               = 0.0d0
+      character(len=NamelistMolinfoLen) :: molinfo(MaxNamelistMolinfo + 1)
+      character(len=MaxChar)           :: molinfo_refu     = ""
+      character(len=MaxChar)           :: molinfo_refv     = ""
 
-      integer :: i, irank
-      integer :: nmolinfo
+      integer                :: i, irank, ierr
+      integer                :: nmolinfo, nlast
+      character(len=MaxChar) :: errmsg
 
       namelist /trajopt_param/ dt, molinfo, molinfo_refu, molinfo_refv 
 
 
-      allocate(molinfo(1:MaxTraj))
-      allocate(trajopt%molinfo(1:MaxTraj))
-
       molinfo = ""
       rewind iunit
-      read(iunit, trajopt_param)
+      read(iunit, trajopt_param, iostat=ierr, iomsg=errmsg)
+
+      if (ierr > 0) then
+        write(iw,'("Read_Ctrl_Trajopt> Error in reading trajopt_param.")')
+        write(iw,'(a)') trim(errmsg)
+        write(iw,'("Note: at most ", i0, " file names can be given to molinfo.")') &
+          MaxNamelistMolinfo
+        stop
+      end if
+
+      if (trim(molinfo(MaxNamelistMolinfo + 1)) /= "") then
+        write(iw,'("Read_Ctrl_Trajopt> Error.")')
+        write(iw,'("More than ", i0, " files are given to molinfo in trajopt_param.")') &
+          MaxNamelistMolinfo
+        stop
+      end if
 
       if (present(myrank)) then
         irank = myrank
@@ -110,10 +128,20 @@ module mod_traj
         irank = 0
       end if
 
+      ! count non-empty entries and keep their positions as given
+      !
       nmolinfo = 0
-      do i = 1, MaxTraj
+      nlast    = 0
+      do i = 1, MaxNamelistMolinfo
         if (trim(molinfo(i)) /= "") then
+          if (len_trim(molinfo(i)) >= NamelistMolinfoLen) then
+            write(iw,'("Read_Ctrl_Trajopt> Error.")')
+            write(iw,'("A file name in molinfo is too long (>= ", i0, " characters).")') &
+              NamelistMolinfoLen
+            stop
+          end if
           nmolinfo = nmolinfo + 1
+          nlast    = i
         end if
       end do
 
@@ -121,7 +149,7 @@ module mod_traj
         write(iw,*)
         write(iw,'(">> Trajopt section parameters")')
         write(iw,'("dt          = ", e15.7)') dt
-        do i = 1, MaxTraj
+        do i = 1, nlast
           if (trim(molinfo(i)) /= "") then
             write(iw,'("molinfo     = ", a)') trim(molinfo(i))
           end if
@@ -132,8 +160,13 @@ module mod_traj
         write(iw,'("molinfo_refv = ", a)') trim(molinfo_refv)
       end if
 
+      allocate(trajopt%molinfo(max(nlast, 1)))
+      trajopt%molinfo = ""
+      do i = 1, nlast
+        trajopt%molinfo(i) = molinfo(i)
+      end do
+
       trajopt%dt           = dt
-      trajopt%molinfo      = molinfo 
       trajopt%molinfo_refu = molinfo_refu
       trajopt%molinfo_refv = molinfo_refv
 

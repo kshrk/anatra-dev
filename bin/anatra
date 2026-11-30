@@ -25,7 +25,9 @@ anas=("trjconv"             \
       "cluster_size"        \
       "free_volume"         \
       "species_info"        \
-      "gauqm_prepper")
+      "gauqm_prepper"       \
+      "ersoln"              \
+      "erref")
 
 anas_abbrev=("trj"   \
 	     "dis"   \
@@ -42,7 +44,9 @@ anas_abbrev=("trj"   \
 	     "cls"   \
 	     "fvol"  \
 	     "spec"  \
-	     "gau")
+	     "gau"   \
+	     "esoln" \
+	     "eref")
 
 exes=("trj_convert/tr_convert.tcl"           \
       "distance/analysis.tcl"                \
@@ -59,7 +63,9 @@ exes=("trj_convert/tr_convert.tcl"           \
       "cluster_size/analysis.tcl"            \
       "free_volume/analysis.tcl"             \
       "species_info/analysis.tcl"            \
-      "gauqm_prepper/analysis.tcl")
+      "gauqm_prepper/analysis.tcl"           \
+      "ersoln/analysis.tcl"                  \
+      "erref/analysis.tcl")
 
 hlp=("trjconv             (trj)   : Convert trajectory"                  \
      "distance            (dis)   : Distance Analysis"                   \
@@ -76,7 +82,9 @@ hlp=("trjconv             (trj)   : Convert trajectory"                  \
      "cluster_size        (cls)   : Cluster-size Analysis"               \
      "free_volume         (fvol)  : Free-Volume Analysis"                \
      "species_info        (spec)  : Get Species information"             \
-     "gauqm_prepper       (gau)   : Gaussian QM input prepper")
+     "gauqm_prepper       (gau)   : Gaussian QM input prepper"          \
+     "ersoln              (esoln) : Energy Representation (solution)"   \
+     "erref               (eref)  : Energy Representation (reference)")
 
 nanas=${#anas[@]}
 

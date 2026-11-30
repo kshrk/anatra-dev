@@ -118,7 +118,6 @@ module mod_analyze
 
       ! Arrays
       !
-      type(s_func), allocatable :: fj(:)
       real(8),      allocatable :: Sjk(:, :)
 
       ! Setup
@@ -154,8 +153,7 @@ module mod_analyze
         option%calc_Pint   = .false.
         option%calc_Steady = .true.
 
-        allocate(fj(option%nstate))
-        call calc_biased_kernels  (input, output, option, ic, boundary, fj, fwrk, &
+        call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
                                    verbose = .false.)
 
         if (option%update_weight) then
@@ -165,7 +163,7 @@ module mod_analyze
             write(iw,*)
 
             if (option%weight_type == 0 .or. option%weight_type == 1) then
-              call calc_weighted_kernels(option, boundary, ip, fj, f, fwrk)
+              call calc_weighted_kernels(output, option, boundary, ip, f, fwrk)
               call calc_Mjk_from_Kijk   (option, boundary, f)
               call check_Kijk           (option, boundary, f)
               call setup_boundary_cond  (output, option, boundary, f)
@@ -230,7 +228,7 @@ module mod_analyze
 
                 ! Construct patched kernels
                 !
-                call calc_patch_kernels(istate, option, boundary, fj, fpatch)
+                call calc_patch_kernels(istate, output, option, boundary, fpatch)
                 call calc_Mjk_from_Kijk(option, boundary, fpatch)
                 call setup_boundary_cond(output, option, boundary, fpatch)
                 call reacdyn_pint(output, option, boundary, fpatch, ip, write_steady = .false.)
@@ -246,7 +244,7 @@ module mod_analyze
                 
               end do
 
-              call calc_weighted_kernels(option, boundary, ip, fj, fpatch, fwrk, Sjk = Sjk)
+              call calc_weighted_kernels(output, option, boundary, ip, fpatch, fwrk, Sjk = Sjk)
               call calc_Mjk_from_Kijk   (option, boundary, fpatch)
 
               f = fpatch
@@ -262,12 +260,16 @@ module mod_analyze
         ! Re-calculate weighted kernels to remove boundary cond.
         !
         if (option%weight_type == 0 .or. option%weight_type == 1) then
-          call calc_weighted_kernels(option, boundary, ip, fj, f, fwrk)
+          call calc_weighted_kernels(output, option, boundary, ip, f, fwrk)
         else if (option%weight_type == 2) then
-          call calc_weighted_kernels(option, boundary, ip, fj, f, fwrk, Sjk = Sjk)
+          call calc_weighted_kernels(output, option, boundary, ip, f, fwrk, Sjk = Sjk)
         end if
         call calc_Mjk_from_Kijk   (option, boundary, f)
         call check_Kijk           (option, boundary, f)
+
+        ! Remove temporary files of trajectory-group kernels
+        !
+        call delete_fj_bin(output, option)
 
         if (option%output_histogram) then
           is_gen = .false.
@@ -685,7 +687,6 @@ module mod_analyze
       ! Array
       !
       type(s_infprop), allocatable :: ipse(:)
-      type(s_func),    allocatable :: fj(:)
       logical,         allocatable :: is_dissoc(:)
       logical,         allocatable :: is_reflect(:)
       real(8),         allocatable :: state_weight(:)
@@ -791,15 +792,11 @@ module mod_analyze
         end if
 
         if (option%use_weight_for_Kijk) then
-          if (.not. allocated(fj)) then 
-            allocate(fj(option%nstate))
-          end if
-
           if (iblock == 1) then
-            call calc_biased_kernels  (input, output, option, ic, boundary, fj, fwrk, &
+            call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
                                        verbose = .false.)
           else
-            call calc_biased_kernels  (input, output, option, ic, boundary, fj, fwrk, &
+            call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
                                        is_errex = option%is_errex, verbose = .false.)
           end if
 
@@ -810,7 +807,7 @@ module mod_analyze
               !write(iw,*)
               !write(iw,'("Iteration for determining weights: ", i0)') iter 
               !write(iw,*)
-              call calc_weighted_kernels(option, boundary, ip, fj, fs, fwrk)
+              call calc_weighted_kernels(output, option, boundary, ip, fs, fwrk)
               call calc_Mjk_from_Kijk   (option, boundary, fs)
               !call check_Kijk           (option, boundary, fs)
               call setup_boundary_cond  (output, option, boundary, fs)
@@ -821,7 +818,7 @@ module mod_analyze
 
           ! Re-calculate weighted kernels to remove boundary cond.
           !
-          call calc_weighted_kernels(option, boundary, ip, fj, fs, fwrk)
+          call calc_weighted_kernels(output, option, boundary, ip, fs, fwrk)
           call calc_Mjk_from_Kijk   (option, boundary, fs)
           call check_Kijk           (option, boundary, fs)
 
@@ -880,7 +877,7 @@ module mod_analyze
         option%is_reflect           = is_reflect
       end do 
 
-      if (allocated(fj)) deallocate(fj)
+      if (option%use_weight_for_Kijk) call delete_fj_bin(output, option)
 
       option%calc_Steady = calc_Steady
       option%calc_Pint   = calc_Pint
@@ -1457,8 +1454,16 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_biased_kernels(input, output, option, ic, b, fj, fwrk, &
+    subroutine calc_biased_kernels(input, output, option, ic, b, fwrk, &
                                    is_errex, verbose)
+!-----------------------------------------------------------------------
+!
+!  Kernels of each trajectory group (unperturbed_id = istate) are
+!  computed one by one in a work structure fw and written to
+!  <fhead>.fj.<istate>.bin (see analyze_fjio.f90).
+!  States with is_errex(istate) = .true. are skipped; their files from
+!  a previous call are kept and reused.
+!
 !-----------------------------------------------------------------------
       implicit none
 
@@ -1467,7 +1472,6 @@ module mod_analyze
       type(s_option),    intent(in)    :: option
       type(s_inpcond),   intent(in)    :: ic
       type(s_boundary),  intent(inout) :: b
-      type(s_func),      intent(inout) :: fj(:)
       type(s_fwrk),      intent(inout) :: fwrk
       logical, optional, intent(in)    :: is_errex(:) 
       logical, optional, intent(in)    :: verbose
@@ -1475,25 +1479,16 @@ module mod_analyze
       ! I/O
       !
       integer                :: io
-      character(len=MaxChar) :: fname 
 
       ! Local
       !
-      character(len=MaxChar) :: line
-      integer                :: ndim, nstep, nfile, nstate
-      integer                :: nt_range, unp_id
-      integer                :: nboundary
-      logical                :: is_end
-      logical                :: sb, vb
-      logical                :: is_gen
-
-      type(s_cv)    :: cv
-      type(s_state) :: state
+      integer                :: nstate, nt_range
+      logical                :: vb
+      type(s_func)           :: fw
 
       ! Dummy
       !
-      integer :: ifile, istep, iseg, is, js, is1, is2, ib, id, idir, ierr
-      integer :: istate, id_traj, ilen
+      integer :: ifile, id, ierr, istate
 
       ! Arrays
       !
@@ -1503,8 +1498,6 @@ module mod_analyze
 
       ! Setup
       ! 
-      ndim     = option%ndim * option%nmol 
-      nfile    = ic%nfile !input%ncv
       nstate   = option%nstate
       nt_range = option%nt_range
 
@@ -1515,33 +1508,17 @@ module mod_analyze
 
       ! Exception setting
       !
-      if (.not. allocated(ise)) then 
-        allocate(ise(nstate))
-      end if
+      allocate(ise(nstate))
       ise = .false.
-
       if (present(is_errex)) then
         ise = is_errex
       end if
 
-      ! Allocate some arrays in fj structure
+      ! Work structure (only one group is kept in memory)
       !
-      do istate = 1, nstate
-        if (.not. allocated(fj(istate)%R)) then
-          allocate(fj(istate)%R   (0:nt_range, nstate, nstate))
-          allocate(fj(istate)%Rint(0:nt_range, nstate, nstate))
-          allocate(fj(istate)%P0  (0:nt_range, nstate))
-        end if
-
-        if (.not. ise(istate)) then 
-          fj(istate)%R         = 0.0d0
-          fj(istate)%Rint      = 0.0d0
-          fj(istate)%P0        = 0.0d0
-          fj(istate)%nstep_tot = 0
-        end if
-
-      end do
-      !end if
+      allocate(fw%R   (0:nt_range, nstate, nstate))
+      allocate(fw%Rint(0:nt_range, nstate, nstate))
+      allocate(fw%P0  (0:nt_range, nstate))
 
       ! Allocate work space
       !
@@ -1557,14 +1534,17 @@ module mod_analyze
       fwrk%h         = 0.0d0
       fwrk%nstep_tot = 0
 
-      if (.not. allocated(ncount_traj)) then
-        allocate(ncount_traj(nstate))
-      end if
+      allocate(ncount_traj(nstate))
       ncount_traj = 0
 
       do istate = 1, nstate
 
         if (ise(istate)) cycle
+
+        fw%R         = 0.0d0
+        fw%Rint      = 0.0d0
+        fw%P0        = 0.0d0
+        fw%nstep_tot = 0
 
         fwrk%K         = 0.0d0
         fwrk%h         = 0.0d0
@@ -1606,15 +1586,13 @@ module mod_analyze
             end if
           end if
 
-          iseg   = 0
-          is_end = .false.
           call open_file(ic%histfiles(ifile), io, stat = 'old')
 
           call seek_line(io, 'KIJK', ierr)
           if (ierr == 0) call update_Kijk_from_hist(io, option, fwrk)
 
           call seek_line(io, 'RIJ', ierr)
-          if (ierr == 0) call update_Rij_from_hist(io, option, fj(istate)) 
+          if (ierr == 0) call update_Rij_from_hist(io, option, fw) 
 
           close(io)
         end do
@@ -1622,60 +1600,60 @@ module mod_analyze
 
         ! Convert arrays
         !
-        call convert_Kijk_arrays(option, b, fwrk, fj(istate))
+        call convert_Kijk_arrays(option, b, fwrk, fw)
 
         ! Normalize K-function
         !
-        call normalize_Kijk(option, b, fj(istate), verbose = vb)
-        !call normalize_Rij(option, fj(istate))
+        call normalize_Kijk(option, b, fw, verbose = vb)
 
         if (option%use_smoothing) then
-          call smooth_RK(option, b, fj(istate))
+          call smooth_RK(option, b, fw)
         end if
 
-        call check_Kijk(option, b, fj(istate))
+        call check_Kijk(option, b, fw)
+
+        ! Write to file
+        !
+        call write_fj_bin(output, option, b, istate, fw)
 
       end do
+
+      deallocate(ise, ncount_traj)
 
     end subroutine calc_biased_kernels
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_weighted_kernels(option, b, ip, fj, f, fwrk, Sjk)
+    subroutine calc_weighted_kernels(output, option, b, ip, f, fwrk, Sjk)
 !-----------------------------------------------------------------------
 !
-!  Mix trajectory-group kernels fj(istate)%K into f%K.
+!  Mix trajectory-group kernels into f%K.
+!  The group kernels are read one at a time from <fhead>.fj.<istate>.bin.
 !
-!  Changes from the original version
-!   (1) The inclusion of a trajectory group is decided per influx
-!       boundary jb (by hit_count(jb)), not per exit (is2).
-!       A group that entered is1 through jb but never left through a
-!       given exit now contributes K = 0 to that exit, instead of being
-!       dropped from the denominator for that exit only.
-!       Since every group uses the same weight w for all exits of
-!       (is1, jb), sum_{exits} int K is preserved by the mixing.
-!   (2) Removed unused code for weight_type = 2
-!       (overwritten sw = hit_count/nstep_tot, unused dS / Sprev / pj).
-!   (3) Optional report of sum_{exits} int K for each influx boundary
-!       (printed only if option%check_Kijk = .true.).
+!  - Inclusion of a group is decided per influx boundary jb
+!    (hit_count(jb) > hit_threshold), and the same weight is used for
+!    all exits of (is1, jb). sum_{exits} int K is therefore preserved.
+!  - weight_type = 0 : w = state_weight
+!                  1 : w = state_weight * hit_count(jb) / nstep_tot
+!                  2 : w = state_weight * Sjk(jb, istate)
 !
 !-----------------------------------------------------------------------
       implicit none
 
+      type(s_output),    intent(in)    :: output
       type(s_option),    intent(in)    :: option
       type(s_boundary),  intent(inout) :: b
       type(s_infprop),   intent(inout) :: ip
-      type(s_func),      intent(inout) :: fj(:)
       type(s_func),      intent(inout) :: f
       type(s_fwrk),      intent(inout) :: fwrk
       real(8), optional, intent(inout) :: Sjk(-b%nboundary:b%nboundary, option%nstate)
 
       ! Local
       !
-      integer :: nstate
-      integer :: nt_range
-      integer :: nboundary
-      real(8) :: dt
+      integer      :: nstate, nt_range, nboundary
+      real(8)      :: dt
+      logical      :: found
+      type(s_func) :: fw
 
       ! Parameter
       !
@@ -1683,16 +1661,21 @@ module mod_analyze
 
       ! Dummy
       !
-      integer :: inflx, ik, js1, js2, is1, is2, ib, jb
+      integer :: inflx, ik, js1, is1, is2, ib, jb
       integer :: istate
-      real(8) :: wsum, sw, w, ksum
+      real(8) :: sw, w, ksum
+
+      ! Arrays
+      !
+      real(8), allocatable :: wsum(:)
+
 
       ! Setup
-      !
+      ! 
       nstate    = option%nstate
       nt_range  = option%nt_range
       dt        = option%dt_out
-      nboundary = b%nboundary
+      nboundary = b%nboundary 
 
       if (option%weight_type == 2 .and. .not. present(Sjk)) then
         write(iw,'("Calc_Weighted_Kernels> Error.")')
@@ -1700,60 +1683,76 @@ module mod_analyze
         stop
       end if
 
-      ! Kijk
-      !
+      if (option%weight_type < 0 .or. option%weight_type > 2) then
+        write(iw,'("Calc_Weighted_Kernels> Error.")')
+        write(iw,'("Unknown weight_type: ", i0, ". stop.")') option%weight_type
+        stop
+      end if
+
+      allocate(wsum(-nboundary:nboundary))
+      wsum   = 0.0d0
       fwrk%K = 0.0d0
-      f%K    = 0.0d0
-      do ib = -nboundary, nboundary
-        if (ib == 0) cycle
-        is1 = b%b2p(1, ib)       ! current state
-        is2 = b%b2p(2, ib)       ! exit state
-        do inflx = 1, b%n_influx_boundary(is1)
-          jb  = b%influx_boundary(inflx, is1)   ! entered is1 via jb
-          js1 = b%b2p(1, jb)                    ! state entered from
-          js2 = b%b2p(2, jb)                    ! (= is1)
+      f%K    = 0.0d0 
 
-          wsum = 0.0d0
-          do istate = 1, nstate
+      ! Accumulate weighted kernels group by group
+      !
+      do istate = 1, nstate
 
-            ! Inclusion criterion common to all exits of (is1, jb):
-            ! group istate has observed at least one entry through jb
-            !
-            if (fj(istate)%hit_count(jb) <= hit_threshold) cycle
+        call read_fj_bin(output, option, b, istate, fw, found)
+        if (.not. found) cycle
 
-            if (option%weight_type == 0) then
-              sw = 1.0d0
+        do jb = -nboundary, nboundary
+          if (jb == 0) cycle
 
-            else if (option%weight_type == 1) then
-              if (fj(istate)%nstep_tot > 0) then
-                sw = fj(istate)%hit_count(jb) / dble(fj(istate)%nstep_tot)
-              else
-                sw = 0.0d0
-              end if
+          ! Group istate has observed entries through jb
+          !
+          if (fw%hit_count(jb) <= hit_threshold) cycle
 
-            else if (option%weight_type == 2) then
-              sw = Sjk(jb, istate)
-
-            else
-              write(iw,'("Calc_Weighted_Kernels> Error.")')
-              write(iw,'("Unknown weight_type: ", i0, ". stop.")') option%weight_type
-              stop
+          if (option%weight_type == 0) then
+            sw = 1.0d0
+          else if (option%weight_type == 1) then
+            if (fw%nstep_tot > 0) then
+              sw = fw%hit_count(jb) / dble(fw%nstep_tot)
+            else 
+              sw = 0.0d0
             end if
-
-            w               = sw * option%state_weight(istate)
-            wsum            = wsum + w
-            f%K(:, is2, jb) = f%K(:, is2, jb) + w * fj(istate)%K(:, is2, jb)
-          end do
-
-          if (wsum < 1.0d-10) then
-            f%K(:, is2, jb) = 0.0d0
           else
-            f%K(:, is2, jb) = f%K(:, is2, jb) / wsum
+            sw = Sjk(jb, istate) 
           end if
 
-          ik = fwrk%kmesh(is2, is1, js1)
-          if (ik == 0) cycle
+          w        = sw * option%state_weight(istate)
+          wsum(jb) = wsum(jb) + w
 
+          ! All exits is2 of (is1 = b2p(2, jb), jb) at once
+          ! (K(:, is2, jb) is zero for non-neighboring is2)
+          !
+          f%K(:, :, jb) = f%K(:, :, jb) + w * fw%K(:, :, jb)
+        end do
+
+      end do
+
+      ! Normalize
+      !
+      do jb = -nboundary, nboundary
+        if (jb == 0) cycle
+        if (wsum(jb) < 1.0d-10) then 
+          f%K(:, :, jb) = 0.0d0 
+        else
+          f%K(:, :, jb) = f%K(:, :, jb) / wsum(jb)
+        end if 
+      end do
+
+      ! Copy to work arrays
+      !
+      do ib = -nboundary, nboundary
+        if (ib == 0) cycle
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
+        do inflx = 1, b%n_influx_boundary(is1)
+          jb  = b%influx_boundary(inflx, is1)
+          js1 = b%b2p(1, jb)
+          ik  = fwrk%kmesh(is2, is1, js1)
+          if (ik == 0) cycle
           fwrk%K(:, ik)  = f%K(:, is2, jb) * 100.0d0 * option%dt
           fwrk%nstep_tot = 1
         end do
@@ -1765,260 +1764,69 @@ module mod_analyze
         is2 = b%b2p(2, ib)
         if (sum(f%K(:, :, ib)*dt) > 1.0d-5) then
           fwrk%h(is2, is1) = 100.0d0
-        end if
+        end if 
       end do
 
       ! Report sum_{exits} int K for each influx boundary
-      ! (should be 1 if all entries exit within t_range)
       !
       if (option%check_Kijk) then
         write(iw,'("Calc_Weighted_Kernels> sum of int K over exits")')
         write(iw,'("  state  <- from   :  sum")')
         do jb = -nboundary, nboundary
           if (jb == 0) cycle
-          js1  = b%b2p(1, jb)
-          js2  = b%b2p(2, jb)
           ksum = sum(f%K(:, :, jb)) * dt
-          write(iw,'(2x, i5, 4x, i5, 3x, ": ", f15.7)') js2, js1, ksum
+          write(iw,'(2x, i5, 4x, i5, 3x, ": ", f15.7)') b%b2p(2, jb), b%b2p(1, jb), ksum
         end do
         write(iw,*)
       end if
 
+      deallocate(wsum)
+
     end subroutine calc_weighted_kernels
 !-----------------------------------------------------------------------
 
-!!-----------------------------------------------------------------------
-!    subroutine calc_weighted_kernels(option, b, ip, fj, f, fwrk, Sjk)
-!!-----------------------------------------------------------------------
-!      implicit none
-!
-!      type(s_option),    intent(in)    :: option
-!      type(s_boundary),  intent(inout) :: b
-!      type(s_infprop),   intent(inout) :: ip
-!      type(s_func),      intent(inout) :: fj(:)
-!      type(s_func),      intent(inout) :: f
-!      type(s_fwrk),      intent(inout) :: fwrk
-!      real(8), optional, intent(inout) :: Sjk(-b%nboundary:b%nboundary, option%nstate)
-!
-!      ! I/O
-!      !
-!
-!      ! Local
-!      !
-!      integer :: nstep, nstate
-!      integer :: nt_range
-!      integer :: nboundary
-!      real(8) :: dt
-!
-!      integer :: ncomp
-!      real(8) :: Sprev, dS
-!      logical :: is_end
-!      logical :: sb
-!      logical :: is_gen
-!
-!      ! Dummy
-!      !
-!      integer :: inflx, istep, iseg, ik, js1, js2, is1, is2, ib, jb
-!      integer :: istate, icomp
-!      real(8) :: wsum, sw, w
-!
-!      ! Arrays
-!      !
-!      real(8), allocatable :: pj(:)
-!      integer, allocatable :: comp(:)
-!
-!      ! Setup
-!      ! 
-!      nstate    = option%nstate
-!      nt_range  = option%nt_range
-!      dt        = option%dt_out
-!      nboundary = b%nboundary 
-!
-!      ! Kijk
-!      !
-!      fwrk%K = 0.0d0
-!      f%K    = 0.0d0 
-!      do ib = -nboundary, nboundary
-!        if (ib == 0) cycle
-!        is1             = b%b2p(1, ib)
-!        is2             = b%b2p(2, ib)
-!        do inflx = 1, b%n_influx_boundary(is1)
-!          jb   = b%influx_boundary(inflx, is1)
-!          js1  = b%b2p(1, jb)
-!          js2  = b%b2p(2, jb)
-!
-!          ! Prep for weight_type = 2
-!          !
-!          if (option%weight_type == 2) then
-!            if (.not. allocated(pj)) then
-!              allocate(pj(nstate))
-!              allocate(comp(nstate))
-!            end if
-!
-!            Sprev = ip%Sjk(jb) 
-!
-!            pj    = 0.0d0
-!            comp  = 0
-!            ncomp = 0 
-!            do istate = 1, nstate
-!              if (sum(fj(istate)%K(:, is2, jb)) > 1.0d-10) then
-!                ncomp       = ncomp + 1
-!                comp(ncomp) = istate
-!                pj(ncomp)   = option%state_weight(istate)
-!              end if
-!            end do
-!            pj = pj / sum(pj)
-!
-!            dS = Sprev
-!            do icomp = 1, ncomp
-!              istate = comp(icomp)
-!              dS = dS - pj(icomp) * Sjk(jb, istate)
-!            end do
-!            !write(iw,'("dS = ", f20.10)') dS 
-!          end if
-!
-!
-!          wsum = 0.0d0
-!          do istate = 1, nstate
-!
-!            if (option%weight_type == 0) then
-!
-!              sw   = fj(istate)%hit_count(jb) 
-!              if (fj(istate)%hit_count(jb) > 0.1d0) then
-!                sw = 1.0d0
-!              else
-!                sw = 0.0d0
-!              end if 
-!              w    = option%state_weight(istate) * sw
-!              wsum = wsum + w 
-!              f%K(:, is2, jb) = f%K(:, is2, jb) + w * fj(istate)%K(:, is2, jb)
-!
-!            else if (option%weight_type == 1) then
-!
-!              if (sum(fj(istate)%K(:, is2, jb)) > 1.0d-10) then 
-!                if (fj(istate)%nstep_tot > 0) then
-!                  sw = fj(istate)%hit_count(jb) / dble(fj(istate)%nstep_tot)
-!                else 
-!                  sw = 0.0d0
-!                end if
-!
-!                w               = sw * option%state_weight(istate)
-!                wsum            = wsum + w
-!                f%K(:, is2, jb) = f%K(:, is2, jb) + w * fj(istate)%K(:, is2, jb)
-!              end if
-!
-!            else if (option%weight_type == 2) then
-!
-!              if (sum(fj(istate)%K(:, is2, jb)) > 1.0d-10) then
-!
-!                if (fj(istate)%nstep_tot > 0) then
-!                  sw = fj(istate)%hit_count(jb) / dble(fj(istate)%nstep_tot)
-!                else 
-!                  sw = 0.0d0
-!                end if
-!                sw              = Sjk(jb, istate) 
-!                !sw              = Sjk(jb, istate) + dS
-!                w               = sw * option%state_weight(istate)
-!                wsum            = wsum + w
-!                f%K(:, is2, jb) = f%K(:, is2, jb) + w * fj(istate)%K(:, is2, jb)
-!              end if
-!            end if
-!
-!          end do
-!
-!          if (wsum < 1.0d-10) then 
-!            f%K(:, is2, jb) = 0.0d0 
-!          else
-!            f%K(:, is2, jb) = f%K(:, is2, jb) / wsum
-!          end if 
-!         
-!          ik = fwrk%kmesh(is2, is1, js1)
-!          if (ik == 0) cycle
-!
-!          fwrk%K(:, ik)  = f%K(:, is2, jb) * 100.0d0 * option%dt
-!          fwrk%nstep_tot = 1
-!        end do
-!      end do
-!
-!      do ib = -nboundary, nboundary
-!
-!        if (ib == 0) cycle
-!
-!        is1             = b%b2p(1, ib)
-!        is2             = b%b2p(2, ib)
-!
-!        if (sum(f%K(:, :, ib)*dt) > 1.0d-5) then
-!          !fwrk%h(is2, is1) = sum(f%K(:, :, ib)*dt) * 100
-!          fwrk%h(is2, is1) = 100.0d0
-!        end if 
-!      end do
-!
-!      ! Rij
-!      !
-!      !do is1 = 1, nstate
-!      !  do is2 = 1, nstate
-!      !    f%R(:, is2, is1) = fj(is1)%R(:, is2, is1)
-!      !  end do
-!      !end do
-!
-!    end subroutine calc_weighted_kernels
-!!-----------------------------------------------------------------------
-
 !-----------------------------------------------------------------------
-    subroutine calc_patch_kernels(patch_id, option, b, fj, fpatch)
+    subroutine calc_patch_kernels(patch_id, output, option, b, fpatch)
+!-----------------------------------------------------------------------
+!
+!  Replace kernels in fpatch by those of trajectory group patch_id
+!  (read from <fhead>.fj.<patch_id>.bin) where they are available.
+!
 !-----------------------------------------------------------------------
       implicit none
 
       integer,           intent(in)    :: patch_id 
+      type(s_output),    intent(in)    :: output
       type(s_option),    intent(in)    :: option
       type(s_boundary),  intent(inout) :: b
-      type(s_func),      intent(inout) :: fj(:)
       type(s_func),      intent(inout) :: fpatch
-
-      ! I/O
-      !
 
       ! Local
       !
-      integer                :: nstep, nstate
-      integer                :: nt_range
-      integer                :: nboundary
-      logical                :: is_end
-      logical                :: sb
-      logical                :: is_gen
-      real(8)                :: dt
-      real(8)                :: Kint
+      integer      :: nboundary
+      real(8)      :: Kint
+      logical      :: found
+      type(s_func) :: fw
 
       ! Dummy
       !
-      integer :: inflx, istep, iseg, ik, js1, js2, is1, is2, ib, jb
-      integer :: istate
-      real(8) :: wsum, sw, w
+      integer :: inflx, is1, is2, ib, jb
 
-      ! Arrays
-      !
 
-      ! Setup
-      ! 
-      nstate    = option%nstate
-      nt_range  = option%nt_range
-      dt        = option%dt_out
       nboundary = b%nboundary 
 
-      ! Kijk
-      !
+      call read_fj_bin(output, option, b, patch_id, fw, found)
+      if (.not. found) return
+
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
-        is1             = b%b2p(1, ib)
-        is2             = b%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
         do inflx = 1, b%n_influx_boundary(is1)
           jb   = b%influx_boundary(inflx, is1)
-          js1  = b%b2p(1, jb)
-          js2  = b%b2p(2, jb)
-
-          Kint = sum(fj(patch_id)%K(:, is2, jb))
+          Kint = sum(fw%K(:, is2, jb))
           if (Kint > 1.0d-10) then
-            fpatch%K(:, is2, jb) = fj(patch_id)%K(:, is2, jb)
+            fpatch%K(:, is2, jb) = fw%K(:, is2, jb)
           end if
         end do
       end do
@@ -2252,6 +2060,7 @@ module mod_analyze
     include 'analyze_smooth.f90'
     include 'analyze_reacdyn.f90'
     include 'analyze_pint.f90'
+    include 'analyze_fjio.f90'
 
 end module mod_analyze
 !=======================================================================

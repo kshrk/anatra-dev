@@ -8,6 +8,12 @@ module mod_input
 
   ! parameters
   !
+  ! The file names given directly in &input_param (ftraj, fcv, ...) are
+  ! read into work arrays of this size. For more files, use the list files
+  ! (flist_traj, flist_cv, ...), which have no limit.
+  !
+  integer, parameter :: MaxNamelistFile = 1000   ! max. files in namelist
+  integer, parameter :: NamelistFileLen = 512    ! max. length of the names
 
   ! structures
   !
@@ -44,7 +50,7 @@ module mod_input
     character(len=MaxChar) :: fdx
     character(len=MaxChar) :: fxyz
 
-    character(len=MaxChar) :: fanaparm, fanaparm2  
+    character(len=MaxChar) :: fanaparm, fanaparm2
     character(len=MaxChar) :: fprmtop,  fprmtop2
 
   end type s_input
@@ -52,7 +58,7 @@ module mod_input
   ! subroutines
   !
   public  :: read_ctrl_input
-  private :: setup_filelist 
+  private :: setup_filelist
 
   contains
 !-----------------------------------------------------------------------
@@ -66,26 +72,28 @@ module mod_input
 
       ! Local
       !
-      character(len=MaxChar), allocatable :: ftraj(:) 
-      character(len=MaxChar) :: flist_traj         = ''
+      ! (one extra element to detect more than MaxNamelistFile files)
+      !
+      character(len=NamelistFileLen) :: ftraj  (MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_traj   = ''
 
-      character(len=MaxChar), allocatable :: fcv(:)
-      character(len=MaxChar) :: flist_cv           = ''
+      character(len=NamelistFileLen) :: fcv    (MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_cv     = ''
 
-      character(len=MaxChar), allocatable :: fweight(:)
-      character(len=MaxChar) :: flist_weight       = ''
+      character(len=NamelistFileLen) :: fweight(MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_weight = ''
 
-      character(len=MaxChar), allocatable :: fprog(:)
-      character(len=MaxChar) :: flist_prog         = ''
+      character(len=NamelistFileLen) :: fprog  (MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_prog   = ''
 
-      character(len=MaxChar), allocatable :: fprof(:)
-      character(len=MaxChar) :: flist_prof         = ''
+      character(len=NamelistFileLen) :: fprof  (MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_prof   = ''
 
-      character(len=MaxChar), allocatable :: fkhist(:)
-      character(len=MaxChar) :: flist_khist        = ''
+      character(len=NamelistFileLen) :: fkhist (MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_khist  = ''
 
-      character(len=MaxChar), allocatable :: frhist(:)
-      character(len=MaxChar) :: flist_rhist        = ''
+      character(len=NamelistFileLen) :: frhist (MaxNamelistFile + 1)
+      character(len=MaxChar)         :: flist_rhist  = ''
 
 
       character(len=MaxChar) :: fdx                = ''
@@ -97,16 +105,12 @@ module mod_input
       character(len=MaxChar) :: fprmtop            = ''
       character(len=MaxChar) :: fprmtop2           = ''
 
-      integer :: ntraj, ncv, nweight, nprog, nprof, nkhist, nrhist
       integer :: irank
 
       ! I/O
       !
-      integer :: io
-
-      ! Dummy
-      !
-      integer :: i
+      integer                :: ierr
+      character(len=MaxChar) :: errmsg
 
       namelist /input_param/  &
         ftraj,                &
@@ -139,95 +143,72 @@ module mod_input
 
       ! Initialize
       !
-      ntraj        = 0
+      ftraj        = ''
       flist_traj   = ''
 
-      ncv          = 0
+      fcv          = ''
       flist_cv     = ''
 
-      nweight      = 0
+      fweight      = ''
       flist_weight = ''
 
-      nprog        = 0
+      fprog        = ''
       flist_prog   = ''
 
-      nprof        = 0
+      fprof        = ''
       flist_prof   = ''
 
-      nkhist       = 0
+      fkhist       = ''
       flist_khist  = ''
 
-      nrhist       = 0
+      frhist       = ''
       flist_rhist  = ''
 
       fdx          = ''
-
-      ! Allocate work space
-      !
-      allocate(ftraj  (1:MaxTraj))
-      allocate(fcv    (1:MaxTraj))
-      allocate(fweight(1:MaxTraj))
-      allocate(fprog  (1:MaxTraj))
-      allocate(fprof  (1:MaxTraj))
-      allocate(fkhist (1:MaxTraj))
-      allocate(frhist (1:MaxTraj))
-      ftraj   = ''
-      fcv     = ''
-      fweight = ''
-      fprog   = ''
-      fprof   = ''
-      fkhist  = ''
-      frhist  = ''
+      fxyz         = ''
+      fanaparm     = ''
+      fanaparm2    = ''
+      fprmtop      = ''
+      fprmtop2     = ''
 
       ! Read INPUT_PARAM namelist
       !
       rewind iunit
-      read(iunit,input_param)
+      read(iunit, input_param, iostat = ierr, iomsg = errmsg)
+      if (ierr > 0) then
+        write(iw,'("Read_Ctrl_Input> Error in reading input_param.")')
+        write(iw,'(a)') trim(errmsg)
+        write(iw,'("Note: at most ",i0," file names can be given directly ", &
+                   &"to each of ftraj, fcv, fweight, fprog, fprof, fkhist ", &
+                   &"and frhist.")') MaxNamelistFile
+        write(iw,'("      For more files, use flist_traj, flist_cv, ... ", &
+                   &"instead.")')
+        stop
+      end if
 
-      call setup_filelist(ftraj,   flist_traj,   ntraj)
-      call setup_filelist(fcv,     flist_cv,     ncv)
-      call setup_filelist(fweight, flist_weight, nweight)
-      call setup_filelist(fprog,   flist_prog,   nprog)
-      call setup_filelist(fprof,   flist_prof,   nprof)
-      call setup_filelist(fkhist,  flist_khist,  nkhist)
-      call setup_filelist(frhist,  flist_rhist,  nrhist)
-
-      ! Allocate arrays in input structure
-      !
-      allocate(input%ftraj   (1:MaxTraj))
-      allocate(input%fcv     (1:MaxTraj))
-      allocate(input%fweight (1:MaxTraj))
-      allocate(input%fprog   (1:MaxTraj))
-      allocate(input%fprof   (1:MaxTraj))
+      call setup_filelist("ftraj",   ftraj,   flist_traj,   input%ftraj,   &
+                          input%ntraj)
+      call setup_filelist("fcv",     fcv,     flist_cv,     input%fcv,     &
+                          input%ncv)
+      call setup_filelist("fweight", fweight, flist_weight, input%fweight, &
+                          input%nweight)
+      call setup_filelist("fprog",   fprog,   flist_prog,   input%fprog,   &
+                          input%nprog)
+      call setup_filelist("fprof",   fprof,   flist_prof,   input%fprof,   &
+                          input%nprof)
+      call setup_filelist("fkhist",  fkhist,  flist_khist,  input%fkhist,  &
+                          input%nkhist)
+      call setup_filelist("frhist",  frhist,  flist_rhist,  input%frhist,  &
+                          input%nrhist)
 
       ! Send values in input parameters to input structure
       !
-      input%ntraj        = ntraj
-      input%ftraj        = ftraj
       input%flist_traj   = flist_traj
-
-      input%ncv          = ncv
-      input%fcv          = fcv
       input%flist_cv     = flist_cv
-
-      input%nweight      = nweight
-      input%fweight      = fweight
       input%flist_weight = flist_weight
-
-      input%nprog        = nprog
-      input%fprog        = fprog
       input%flist_prog   = flist_prog
-
-      input%nprof        = nprof
-      input%fprof        = fprof
       input%flist_prof   = flist_prof
-
-      input%nkhist       = nkhist
-      input%fkhist       = fkhist 
       input%flist_khist  = flist_khist
-
-      input%nrhist       = nrhist
-      input%frhist       = frhist 
       input%flist_rhist  = flist_rhist
 
       input%fdx          = fdx
@@ -239,59 +220,92 @@ module mod_input
       input%fanaparm     = fanaparm
       input%fanaparm2    = fanaparm2
 
-      ! Deallocate work space
-      !
-      deallocate(ftraj, fcv, fweight, fprog, fprof)
-
     end subroutine read_ctrl_input
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine setup_filelist(fs, flist, n) 
+    subroutine setup_filelist(name, fs_namelist, flist, fs, n)
+!-----------------------------------------------------------------------
+!     fs is allocated with the actual number of files n (at least one
+!     element, which is '' when no file is given). Files in flist are
+!     used when flist is given.
 !-----------------------------------------------------------------------
       implicit none
 
-      character(len=MaxChar), intent(inout) :: fs(1:MaxTraj)
-      character(len=MaxChar), intent(inout) :: flist
-      integer,                intent(inout) :: n
+      character(*),                        intent(in)  :: name
+      character(*),                        intent(in)  :: fs_namelist(:)
+      character(len=MaxChar),              intent(in)  :: flist
+      character(len=MaxChar), allocatable, intent(out) :: fs(:)
+      integer,                             intent(out) :: n
 
       ! I/O
       !
-      integer :: io
+      integer :: io, ierr
 
-      ! Dummy 
+      ! Dummy
       !
-      integer :: i
+      integer :: i, j
 
-
-      n = 0
-      do i = 1, MaxTraj
-        if (trim(fs(i)) /= '') then
-          n = n + 1
-        end if
-      end do
 
       if (trim(flist) /= '') then
 
+        ! files in the list file
+        !
         n = 0
-        call open_file(flist, io)
-        
+        call open_file(flist, io, stat = 'old')
         do while (.true.)
-          read(io, *, end = 100)
+          read(io, *, iostat = ierr)
+          if (ierr /= 0) exit
           n = n + 1
         end do
+        rewind io
 
-100     rewind io
-
+        allocate(fs(max(n, 1)))
         fs = ''
         do i = 1, n
           read(io, '(a)') fs(i)
         end do
-
         close(io)
 
+      else
+
+        ! files in the namelist
+        !
+        if (trim(fs_namelist(size(fs_namelist))) /= '') then
+          write(iw,'("Setup_Filelist> Error.")')
+          write(iw,'("More than ",i0," files are given to ",a, &
+                     &" in input_param.")') size(fs_namelist) - 1, trim(name)
+          write(iw,'("Use flist_",a," (a file listing the files) instead.")') &
+            trim(name(2:))
+          stop
+        end if
+
+        n = 0
+        do i = 1, size(fs_namelist)
+          if (trim(fs_namelist(i)) /= '') then
+            n = n + 1
+            if (len_trim(fs_namelist(i)) >= len(fs_namelist(i))) then
+              write(iw,'("Setup_Filelist> Error.")')
+              write(iw,'("A file name in ",a," is too long (>= ",i0, &
+                         &" characters).")') trim(name), len(fs_namelist(i))
+              write(iw,'("Use flist_",a," (a file listing the files) ", &
+                         &"instead.")') trim(name(2:))
+              stop
+            end if
+          end if
+        end do
+
+        allocate(fs(max(n, 1)))
+        fs = ''
+        j = 0
+        do i = 1, size(fs_namelist)
+          if (trim(fs_namelist(i)) /= '') then
+            j = j + 1
+            fs(j) = fs_namelist(i)
+          end if
+        end do
+
       end if
-      
 
     end subroutine setup_filelist
 !-----------------------------------------------------------------------

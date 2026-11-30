@@ -165,7 +165,9 @@ module mod_dcdio
         allocate(coord(1:3, 1:dcd%natm))
 
         do istep = 1, dcd%nstep
-          read(iunit) box(1:6)
+          ! unit cell record exists only when dcdinfo(11) /= 0
+          box = 0.0d0
+          if (dcd%dcdinfo(11) /= 0) read(iunit) box(1:6)
           read(iunit) coord(1, 1:dcd%natm)
           read(iunit) coord(2, 1:dcd%natm)
           read(iunit) coord(3, 1:dcd%natm)
@@ -214,8 +216,9 @@ module mod_dcdio
       if (present(istep)) &
         jstep = istep
 
+      ! unit cell record exists only when dcdinfo(11) /= 0
       box = 0.0d0
-      read(iunit) box(1:6)
+      if (dcd%dcdinfo(11) /= 0) read(iunit) box(1:6)
       !read(iunit) coord(1, 1:dcd%natm)
       !read(iunit) coord(2, 1:dcd%natm)
       !read(iunit) coord(3, 1:dcd%natm)

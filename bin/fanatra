@@ -22,7 +22,8 @@ anas=("histogram"                \
       "return_prob"              \
       "rprate"                   \
       "iepdyn"                   \
-      "iepdyn_fe") 
+      "iepdyn_fe"                \
+      "erslv") 
 
 anas_abbrev=("hist"                \
              "pmf"                 \
@@ -36,7 +37,8 @@ anas_abbrev=("hist"                \
              "rp"                  \
              "rprate"              \
 	     "iepdyn"              \
-	     "iepdyn_fe")
+	     "iepdyn_fe"           \
+	     "eslv")
 
 exes=("histogram.x"                 \
       "potential_of_mean_force.x"   \
@@ -50,7 +52,8 @@ exes=("histogram.x"                 \
       "return_prob.x"               \
       "rprate.x"                    \
       "iepdyn.x"                    \
-      "iepdyn_fe.x") 
+      "iepdyn_fe.x"                 \
+      "erslv.x") 
 
 hlp=("histogram               (hist)      : Histogram Analysis"                         \
      "potential_of_mean_force (pmf)       : Free-energy Profile Analysis"               \
@@ -64,7 +67,8 @@ hlp=("histogram               (hist)      : Histogram Analysis"                 
      "return_prob             (rp)        : Returning Probability Analysis"             \
      "rprate                  (rprate)    : Rate Constant Analysis based on RP theory"  \
      "iepdyn                  (iepdyn)    : Integral-Equation Formalism of Population Dynamics" \
-     "iepdyn_fe               (iepdyn_fe) : Free-Energy Estimation based on Integral-Equation Formalism of Population Dynamics") 
+     "iepdyn_fe               (iepdyn_fe) : Free-Energy Estimation based on Integral-Equation Formalism of Population Dynamics" \
+     "erslv                   (eslv)      : Solvation Free Energy by Energy Representation") 
 
 nanas=${#anas[@]}
 

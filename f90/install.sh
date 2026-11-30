@@ -227,7 +227,10 @@ list="center_of_mass          \
       free_volume             \
       rprate                  \
       state_define            \
-      gauqm_prepper"
+      gauqm_prepper           \
+      ersoln                  \
+      erref                   \
+      erslv"
 
 cwd=`pwd`
 mkdir -p bin
