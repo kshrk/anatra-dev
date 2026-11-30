@@ -38,7 +38,7 @@ def collect_files(root_dir, extension, max_depth):
     root = Path(root_dir).resolve()
     matched_files = []
 
-    for path in root.rglob(f"*{extension}"):
+    for path in root.rglob(f"*.{extension}"):
 
         # Calculate depth from the root directory
         rel_parts = path.relative_to(root).parts
