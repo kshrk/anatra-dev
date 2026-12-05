@@ -50,8 +50,17 @@ module mod_analyze
     integer, allocatable :: guest_atoms(:)    ! guest atoms for the energy
     integer, allocatable :: host_ljtype(:)
     real(8), allocatable :: host_charge(:)
+    integer              :: ihost_energy   = 0  ! index in traj_bind
+    logical              :: use_distance   = .false.
+    real(8)              :: distance_min, distance_max
+    integer, allocatable :: guest_distance_atoms(:)
+    integer              :: ihost_distance = 0  ! index in traj_bind
     integer(8)           :: ntrial        = 0
     integer(8)           :: naccept       = 0
+    integer(8)           :: ntrial_frame0 = 0     ! counters at frame start
+    integer(8)           :: naccept_frame0 = 0
+    real(8), allocatable :: ratio_sum(:)      ! (ndiv) sum of N_acc/N_trial
+    integer, allocatable :: nframe(:)         ! (ndiv) number of frames
   end type s_insertion
 
   ! subroutines
@@ -60,11 +69,17 @@ module mod_analyze
   private :: setup_insertion
   private :: set_solute_conformation
   private :: insert_solute
+  private :: place_guest_in_region
   private :: random_rotation
   private :: setup_binding
   private :: fit_host
   private :: is_bound_state
+  private :: is_in_distance_range
+  private :: setup_bound_count
+  private :: start_bound_frame
+  private :: end_bound_frame
   private :: write_bound_volume
+  private :: analyze_bound_volume
 
   contains
 
@@ -100,7 +115,7 @@ module mod_analyze
 
       integer                          :: nsel, nspecies, isel, ispec
       integer                          :: nframe_total, nframe_div
-      integer                          :: itraj, istep_tot, idiv
+      integer                          :: itraj, istep_tot, idiv, idiv_frame
       integer                          :: nthread, ithread, nbatch
       integer                          :: iins, ib, nb, io_progress
       integer,             allocatable :: sel_list(:), molmode(:)
@@ -139,14 +154,25 @@ module mod_analyze
       ! Insertion
       !
       call setup_insertion(option, traj(1), ins)
-      if (option%insertion == InsertionBINDING) &
+      if (option%insertion == InsertionBINDING) then
         call setup_binding(binding, traj(1), prmtop, traj_bind, ins)
+        call setup_bound_count(option%ndiv, ins)
+      end if
+
+      ! volume of the bound state only (no solute-solvent energy)
+      !
+      if (option%calc_standard_correction) then
+        call analyze_bound_volume(input, option, kT, solute, ljtable, &
+                                  traj, traj_bind, ins)
+        return
+      end if
 
       ! Energy coordinate and distribution functions
       !
       call setup_er_mesh(hist, system%nspecies, mesh)
       call setup_er_dist(mesh, option%ndiv, option%temperature, .false.,  &
-                         option%self_weight, option%correlation, dist)
+                         option%self_weight, option%correlation, dist, &
+                         option%output_dir)
 
       ! Work space for OpenMP threads (one solute energy per thread)
       !
@@ -193,7 +219,8 @@ module mod_analyze
       !
       call sgrnd(option%seed)
       call open_er_trajfile(option%ftraj_solute, tf_solute)
-      call open_file("progress.tt", io_progress)
+      call open_file(er_output_path(option%output_dir, "progress.tt"), &
+                     io_progress)
 
       write(iw,*)
       write(iw,'("Analyze> Start the calculation of energy distributions")')
@@ -214,11 +241,6 @@ module mod_analyze
 
           if (allocated(traj_bind)) call send_er_frame(tf, traj_bind)
 
-          ! solute conformation of this frame (cyclic as SltConf in ERmod)
-          !
-          call read_er_frame_cyclic(tf_solute, traj(1:1))
-          call set_solute_conformation(traj(1), ins)
-
           ! solvent configuration
           !
           call update_er_system_coord(traj, system)
@@ -230,6 +252,10 @@ module mod_analyze
           if (option%insertion == InsertionBINDING) &
             call fit_host(traj_bind(1), system%box, ins)
 
+          idiv_frame = idiv
+          if (option%division == DivisionTRAJECTORY) idiv_frame = itraj
+          if (option%insertion == InsertionBINDING) call start_bound_frame(ins)
+
           weight = 1.0d0
           if (option%ensemble == EnsembleNPT) &
             weight = get_er_npt_weight(energy, system%volume, &
@@ -240,8 +266,12 @@ module mod_analyze
           do iins = 1, option%maxins, nbatch
             nb = min(nbatch, option%maxins - iins + 1)
 
-            ! positions and orientations (serial for reproducibility)
+            ! positions and orientations (serial for reproducibility);
+            ! the solute conformation is read for each insertion from the
+            ! solute trajectory (cyclic), as SltConf in ERmod
             do ib = 1, nb
+              call read_er_frame_cyclic(tf_solute, traj(1:1))
+              call set_solute_conformation(traj(1), ins)
               call insert_solute(option, system, solute, ljtable, traj_bind, &
                                  ins, conf_batch(:, :, ib), accepted(ib))
             end do
@@ -267,6 +297,9 @@ module mod_analyze
                                  eself(ib), weight, dist, uv_species)
             end do
           end do
+
+          if (option%insertion == InsertionBINDING) &
+            call end_bound_frame(idiv_frame, ins)
 
           write(io_progress, *) istep_tot
 
@@ -294,12 +327,13 @@ module mod_analyze
       call finalize_er_dist(dist)
 
       if (option%insertion == InsertionBINDING) &
-        call write_bound_volume(kT, ins)
+        call write_bound_volume(kT, option%output_dir, ins)
 
     end subroutine analyze
 
     include 'analyze_insertion.f90'
     include 'analyze_binding.f90'
+    include 'analyze_volume.f90'
 
 end module mod_analyze
 !=======================================================================

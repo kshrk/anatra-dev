@@ -10,6 +10,13 @@
 !      reference : engref.XX, corref.XX, weight_refs, uvrange.tt
 !    (XX = 01, 02, ... or "tt" when the number of divisions is 1)
 !
+!    For the ER-OR method (use_eror in the ERmod version of eror-bfe), the
+!    solution configurations in the OR state are also accumulated: a
+!    configuration is in the OR state when all the energy bins occupied by
+!    its instantaneous distribution have nonzero density in the reference
+!    system (engref). The output files are
+!      engovl.XX, avovl.tt, Prob_Result
+!
 !    (c) Copyright 2026 Osaka Univ. All rights reserved.
 !
 !-------------------------------------------------------------------------------
@@ -57,12 +64,28 @@ module mod_er_dist
     ! work arrays for the instantaneous histogram
     integer, allocatable :: count(:)
     integer, allocatable :: occupied(:)
+
+    ! OR state (ER-OR method; solution only)
+    logical              :: calc_or_state = .false.
+    logical, allocatable :: refs_nonzero(:)     ! (nbin) .not. zerodns_crd
+    real(8), allocatable :: density_or(:)       ! edovlp
+    real(8), allocatable :: uv_sum_or(:)        ! uvovlp
+    real(8)              :: norm_or      = 0.0d0  ! norm_ovlp (per division)
+    real(8)              :: weight_total = 0.0d0  ! soln_total (whole run)
+    real(8)              :: weight_or    = 0.0d0  ! soln_ovlp  (whole run)
+    real(8), allocatable :: uv_ave_or_div(:, :) ! avovlp (ndiv, nspecies)
+
+    ! directory of the output files
+    character(len=MaxChar) :: output_dir = "./"
   end type s_er_dist
 
   ! subroutines
   !
   public :: get_kT
   public :: setup_er_dist
+  public :: setup_er_output_dir
+  public :: er_output_path
+  public :: setup_er_dist_or
   public :: clear_er_dist
   public :: add_er_sample
   public :: store_er_dist
@@ -85,7 +108,8 @@ module mod_er_dist
 
 !-------------------------------------------------------------------------------
     subroutine setup_er_dist(mesh, ndiv, temperature, is_soln, &
-                             use_self_weight, calc_correlation, dist)
+                             use_self_weight, calc_correlation, dist, &
+                             output_dir)
 !-------------------------------------------------------------------------------
       implicit none
 
@@ -96,6 +120,7 @@ module mod_er_dist
       logical,         intent(in)  :: use_self_weight
       logical,         intent(in)  :: calc_correlation
       type(s_er_dist), intent(out) :: dist
+      character(*), optional, intent(in) :: output_dir
 
 
       if (ndiv > DivisionMax) then
@@ -103,6 +128,8 @@ module mod_er_dist
         write(iw,'("Number of divisions should be <= ", i0)') DivisionMax
         stop
       end if
+
+      if (present(output_dir)) dist%output_dir = output_dir
 
       dist%is_soln          = is_soln
       dist%use_self_weight  = use_self_weight
@@ -150,7 +177,106 @@ module mod_er_dist
       dist%nsample     = 0.0d0
       dist%norm_noself = 0.0d0
 
+      if (dist%calc_or_state) then
+        dist%density_or = 0.0d0
+        dist%uv_sum_or  = 0.0d0
+        dist%norm_or    = 0.0d0
+      end if
+
     end subroutine clear_er_dist
+
+!-------------------------------------------------------------------------------
+    subroutine setup_er_dist_or(mesh, refs_prefix, dist)
+!-------------------------------------------------------------------------------
+!     bins with nonzero density in the reference system, read from
+!     refs_prefix.tt or, if it does not exist, from all of refs_prefix.01,
+!     refs_prefix.02, ... (as refs_filename in the ERmod version of eror-bfe)
+!-------------------------------------------------------------------------------
+      implicit none
+
+      type(s_er_mesh), intent(in)    :: mesh
+      character(*),    intent(in)    :: refs_prefix
+      type(s_er_dist), intent(inout) :: dist
+
+      real(8), parameter     :: DensityTiny = 1.0d-30   ! tiny in ERmod
+
+      character(len=MaxChar) :: fname
+      character(len=3)       :: suffix
+      integer                :: io, ibin, ifile, ispec, nfile, ierr, ispec_mesh
+      real(8)                :: left, middle, ratio
+      real(8)                :: left_mesh, middle_mesh, inv_width_mesh
+      logical                :: is_exist
+
+
+      if (.not. dist%is_soln) then
+        write(iw,'("Setup_ER_Dist_OR> Error.")')
+        write(iw,'("The OR state is available only for the solution system.")')
+        stop
+      end if
+
+      dist%calc_or_state = .true.
+      allocate(dist%refs_nonzero (mesh%nbin))
+      allocate(dist%density_or   (mesh%nbin))
+      allocate(dist%uv_sum_or    (mesh%nspecies))
+      allocate(dist%uv_ave_or_div(dist%ndiv, mesh%nspecies))
+      dist%refs_nonzero  = .false.
+      dist%uv_ave_or_div = 0.0d0
+      dist%weight_total  = 0.0d0
+      dist%weight_or     = 0.0d0
+      call clear_er_dist(dist)
+
+      nfile = 0
+      do ifile = 0, DivisionMax
+        if (ifile == 0) then
+          fname = trim(refs_prefix) // ".tt"
+        else
+          write(suffix,'(".",i2.2)') ifile
+          fname = trim(refs_prefix) // suffix
+        end if
+
+        inquire(file = trim(fname), exist = is_exist)
+        if (.not. is_exist) cycle
+
+        call open_file(fname, io, stat = 'old')
+        read(io, *)                          ! comment line
+        do ibin = 1, mesh%nbin
+          read(io, *, iostat = ierr) left, middle, ispec, ratio
+          if (ierr /= 0) then
+            write(iw,'("Setup_ER_Dist_OR> Error.")')
+            write(iw,'("Failed to read bin ",i0," of ",a)') ibin, trim(fname)
+            stop
+          end if
+          call get_bin_info(mesh, ibin, left_mesh, middle_mesh, inv_width_mesh, &
+                            ispec_mesh)
+          if (ispec /= ispec_mesh) then
+            write(iw,'("Setup_ER_Dist_OR> Error.")')
+            write(iw,'("Energy mesh of ",a," differs from that of this ", &
+                       &"calculation (bin ",i0,").")') trim(fname), ibin
+            write(iw,'("Use the same hist_param as the reference system.")')
+            stop
+          end if
+          if (ratio > DensityTiny) dist%refs_nonzero(ibin) = .true.
+        end do
+        close(io)
+
+        nfile = nfile + 1
+        write(iw,'("Setup_ER_Dist_OR> Reference distribution: ",a)') trim(fname)
+
+        ! refs_prefix.tt is used alone, as in ERmod
+        if (ifile == 0) exit
+      end do
+
+      if (nfile == 0) then
+        write(iw,'("Setup_ER_Dist_OR> Error.")')
+        write(iw,'("No reference distribution is found: ",a,".tt or ", &
+                   &a,".01, .02, ...")') trim(refs_prefix), trim(refs_prefix)
+        stop
+      end if
+
+      write(iw,'("Setup_ER_Dist_OR> Bins with nonzero reference density = ", &
+                 &i0," / ",i0)') count(dist%refs_nonzero), mesh%nbin
+
+    end subroutine setup_er_dist_or
 
 !-------------------------------------------------------------------------------
     subroutine add_er_sample(mesh, mol_species, exclude_mol, uvengy, eself, &
@@ -227,6 +353,23 @@ module mod_er_dist
                                      + uv_species(1:dist%nspecies) * sample_weight
       end if
 
+      ! OR state: every occupied bin has nonzero reference density
+      !
+      if (dist%calc_or_state) then
+        dist%weight_total = dist%weight_total + sample_weight
+        if (all(dist%refs_nonzero(dist%occupied(1:nocc)))) then
+          dist%weight_or = dist%weight_or + sample_weight
+          dist%norm_or   = dist%norm_or   + sample_weight
+          do iocc = 1, nocc
+            ibin = dist%occupied(iocc)
+            dist%density_or(ibin) = dist%density_or(ibin) &
+                                  + sample_weight * dble(dist%count(ibin))
+          end do
+          dist%uv_sum_or(1:dist%nspecies) = dist%uv_sum_or(1:dist%nspecies) &
+                                + uv_species(1:dist%nspecies) * sample_weight
+        end if
+      end if
+
       do iocc = 1, nocc
         ibin = dist%occupied(iocc)
         dist%density(ibin) = dist%density(ibin) &
@@ -296,7 +439,7 @@ module mod_er_dist
         fname = "engref" // suffix
       end if
 
-      call open_file(fname, io)
+      call open_file(er_output_path(dist%output_dir, fname), io)
       write(io,'(A2,A13,A15,A5,A25,A25)') &
         "# ", "bin_left", "bin_middle", "spec", "ratio", "dens"
       do ibin = 1, mesh%nbin
@@ -314,8 +457,33 @@ module mod_er_dist
         else
           fname = "corref" // suffix
         end if
-        call open_file(fname, io, frmt = 'UNFORMATTED')
+        call open_file(er_output_path(dist%output_dir, fname), io, &
+                       frmt = 'UNFORMATTED')
         write(io) dist%correlation
+        close(io)
+      end if
+
+      ! distribution in the OR state (engovl)
+      !
+      if (dist%calc_or_state) then
+        if (dist%norm_or > 0.0d0) then
+          dist%density_or = dist%density_or / dist%norm_or
+          dist%uv_ave_or_div(idiv, :) = dist%uv_sum_or(:) / dist%norm_or
+        else
+          write(iw,'("Store_ER_Dist> Warning. No configuration in the OR ", &
+                     &"state in division ",i0,": engovl",a," is zero.")') &
+            idiv, suffix
+        end if
+
+        fname = "engovl" // suffix
+        call open_file(er_output_path(dist%output_dir, fname), io)
+        write(io,'(A2,A13,A15,A5,A25,A25)') &
+          "# ", "bin_left", "bin_middle", "spec", "ratio", "dens"
+        do ibin = 1, mesh%nbin
+          call get_bin_info(mesh, ibin, left, middle, inv_width, ispec)
+          write(io,'(g15.7,g15.7,i5,g25.15,g25.15)') left, middle, ispec, &
+            dist%density_or(ibin), dist%density_or(ibin) * inv_width
+        end do
         close(io)
       end if
 
@@ -336,17 +504,48 @@ module mod_er_dist
       type(s_er_dist), intent(in) :: dist
 
       integer :: io, idiv, ispec
+      real(8) :: prob_or
 
+
+      ! OR state: avovl.tt and Prob_Result
+      !
+      if (dist%calc_or_state) then
+        call open_file(er_output_path(dist%output_dir, "avovl.tt"), io)
+        do idiv = 1, dist%ndiv
+          write(io,'(i5,9999f15.5)') idiv, dist%uv_ave_or_div(idiv, 1:dist%nspecies)
+        end do
+        close(io)
+
+        prob_or = 0.0d0
+        if (dist%weight_total > 0.0d0) prob_or = dist%weight_or / dist%weight_total
+
+        call open_file(er_output_path(dist%output_dir, "Prob_Result"), io)
+        write(io,'(a,f12.6)') &
+          ' Probability to find the system in the OR state = ', prob_or
+        write(io,'(a)') ' Free-energy change from the OR state to the simulated state'
+        if (prob_or > 0.0d0) then
+          write(io,'(a,f12.6,a)') &
+            '                                                = ', &
+            dist%kT * log(prob_or), ' kcal/mol'
+        else
+          write(io,'(a)') &
+            '                                                = -Infinity (no OR state)'
+        end if
+        close(io)
+
+        write(iw,'("Finalize_ER_Dist> Probability of the OR state = ",f12.6)') &
+          prob_or
+      end if
 
       if (dist%is_soln) then
-        call open_file("aveuv.tt", io)
+        call open_file(er_output_path(dist%output_dir, "aveuv.tt"), io)
         do idiv = 1, dist%ndiv
           write(io,'(i5,9999f15.5)') idiv, dist%uv_ave_div(idiv, 1:dist%nspecies)
         end do
         close(io)
-        call open_file("weight_soln", io)
+        call open_file(er_output_path(dist%output_dir, "weight_soln"), io)
       else
-        call open_file("weight_refs", io)
+        call open_file(er_output_path(dist%output_dir, "weight_refs"), io)
       end if
 
       do idiv = 1, dist%ndiv
@@ -358,7 +557,7 @@ module mod_er_dist
       end do
       close(io)
 
-      call open_file("uvrange.tt", io)
+      call open_file(er_output_path(dist%output_dir, "uvrange.tt"), io)
       write(io,'(A)') ' species     minimum        maximum'
       do ispec = 0, dist%nspecies
         if (dist%uv_max(ispec) < 1.0d5) then
@@ -371,6 +570,63 @@ module mod_er_dist
       close(io)
 
     end subroutine finalize_er_dist
+
+!-------------------------------------------------------------------------------
+    subroutine setup_er_output_dir(output_dir)
+!-------------------------------------------------------------------------------
+!     the output directory: "/" is appended if necessary, and the
+!     directory is created if it does not exist
+!-------------------------------------------------------------------------------
+      implicit none
+
+      character(*), intent(inout) :: output_dir
+
+      integer :: nchar, exit_status, cmd_status
+
+
+      if (trim(output_dir) == "") output_dir = "./"
+
+      nchar = len_trim(output_dir)
+      if (output_dir(nchar:nchar) /= "/") then
+        if (nchar + 1 > len(output_dir)) then
+          write(iw,'("Setup_ER_Output_Dir> Error.")')
+          write(iw,'("output_dir is too long.")')
+          stop
+        end if
+        output_dir(nchar+1:nchar+1) = "/"
+      end if
+
+      if (trim(output_dir) == "./") return
+
+      call execute_command_line("mkdir -p '" // trim(output_dir) // "'", &
+                                exitstat = exit_status, cmdstat = cmd_status)
+      if (cmd_status /= 0 .or. exit_status /= 0) then
+        write(iw,'("Setup_ER_Output_Dir> Error.")')
+        write(iw,'("Cannot create the output directory ", a)') trim(output_dir)
+        stop
+      end if
+
+      write(iw,'("Setup_ER_Output_Dir> Output directory: ", a)') trim(output_dir)
+
+    end subroutine setup_er_output_dir
+
+!-------------------------------------------------------------------------------
+    function er_output_path(output_dir, fname) result(path)
+!-------------------------------------------------------------------------------
+      implicit none
+
+      character(*), intent(in) :: output_dir
+      character(*), intent(in) :: fname
+      character(len=MaxChar)   :: path
+
+
+      if (trim(output_dir) == "" .or. trim(output_dir) == "./") then
+        path = fname
+      else
+        path = trim(output_dir) // trim(fname)
+      end if
+
+    end function er_output_path
 
 !-------------------------------------------------------------------------------
     subroutine get_division_suffix(idiv, ndiv, suffix)

@@ -179,10 +179,11 @@ module mod_analyze
         allocate(is_quenched(nmol))
       end if
 
-      state%quench_step(:) = nstep
+      state%quench_step(:) = nstep + 1
       state%read_step(:)   = nstep
       is_quenched(:)       = .false.
 
+      !write(iw,'("Nstep = ", i0)') cv%nstep
       do istep = 1, cv%nstep
         is_assigned(:) = .false.
         do imol = 1, nmol

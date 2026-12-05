@@ -6,11 +6,20 @@
 !  The bound state B is defined as
 !    - the guest center is in the region where the SDF of the guest
 !      (in the frame of the host fitted to fhost_ref) exceeds sdf_threshold
+!    - bound_distance_min <= R(guest-host) <= bound_distance_max (optional;
+!      R is the distance between the centers of mass of the atoms in
+!      molinfo_guest_distance and molinfo_host_distance)
 !    - bound_energy_min <= U(guest-host) <= bound_energy_max (optional)
 !  The guest is inserted uniformly in the SDF region with random
 !  orientation, and configurations not satisfying the energy criterion
 !  are rejected. The acceptance ratio gives the volume of the bound state,
-!  V_B = V_SDF * N_accept / N_trial, written in bound_volume.tt.
+!    V_B = V_SDF * < N_accept(frame) / N_trial(frame) >_frame,
+!  written in bound_volume.tt. The ratio is averaged over the frames,
+!  since the number of trials per frame differs between the frames when
+!  the trials are repeated until acceptance (energy calculation).
+!  With calc_standard_correction = .true., maxins trials per frame are
+!  carried out
+!  without the solute-solvent energy (standard-state correction only).
 !
 !-----------------------------------------------------------------------
 
@@ -18,7 +27,8 @@
     subroutine setup_binding(binding, traj_solute, prmtop, traj_bind, ins)
 !-----------------------------------------------------------------------
 !     traj_bind(1) : host atoms for fitting
-!     traj_bind(2) : host atoms for the energy criterion (if used)
+!     traj_bind(ins%ihost_energy)   : host atoms for the energy criterion
+!     traj_bind(ins%ihost_distance) : host atoms for the distance criterion
 !-----------------------------------------------------------------------
       implicit none
 
@@ -36,14 +46,26 @@
 
       ! host selections
       !
+      ins%use_distance = (trim(binding%molinfo_host_distance) /= "")
+
       nbind = 1
-      if (binding%bound_energy /= BoundEnergyNONE) nbind = 2
+      if (binding%bound_energy /= BoundEnergyNONE) then
+        nbind = nbind + 1
+        ins%ihost_energy = nbind
+      end if
+      if (ins%use_distance) then
+        nbind = nbind + 1
+        ins%ihost_distance = nbind
+      end if
 
       allocate(trajopt_bind%molinfo(nbind))
       trajopt_bind%dt       = 1.0d0
       trajopt_bind%nmolinfo = nbind
       trajopt_bind%molinfo(1) = binding%molinfo_host_fit
-      if (nbind == 2) trajopt_bind%molinfo(2) = binding%molinfo_host_energy
+      if (ins%ihost_energy > 0) &
+        trajopt_bind%molinfo(ins%ihost_energy)   = binding%molinfo_host_energy
+      if (ins%use_distance) &
+        trajopt_bind%molinfo(ins%ihost_distance) = binding%molinfo_host_distance
 
       allocate(traj_bind(nbind))
       do iatm = 1, nbind
@@ -112,14 +134,25 @@
         call setup_guest_atoms(binding%molinfo_guest_energy, traj_solute, &
                                ins%guest_atoms)
 
-        call read_er_param_index(binding%molinfo_host_energy, traj_bind(2))
-        allocate(ins%host_ljtype(traj_bind(2)%natm))
-        allocate(ins%host_charge(traj_bind(2)%natm))
-        do iatm = 1, traj_bind(2)%natm
-          ins%host_ljtype(iatm) = prmtop%iac(traj_bind(2)%ind_ref(iatm))
-          ins%host_charge(iatm) = prmtop%charge(traj_bind(2)%ind_ref(iatm)) &
-                                / ChargeUnitPrmtop * ChargeUnitER
-        end do
+        associate (host => traj_bind(ins%ihost_energy))
+          call read_er_param_index(binding%molinfo_host_energy, host)
+          allocate(ins%host_ljtype(host%natm))
+          allocate(ins%host_charge(host%natm))
+          do iatm = 1, host%natm
+            ins%host_ljtype(iatm) = prmtop%iac(host%ind_ref(iatm))
+            ins%host_charge(iatm) = prmtop%charge(host%ind_ref(iatm)) &
+                                  / ChargeUnitPrmtop * ChargeUnitER
+          end do
+        end associate
+      end if
+
+      ! distance criterion
+      !
+      if (ins%use_distance) then
+        call setup_guest_atoms(binding%molinfo_guest_distance, traj_solute, &
+                               ins%guest_distance_atoms)
+        ins%distance_min = binding%bound_distance_min
+        ins%distance_max = binding%bound_distance_max
       end if
 
       write(iw,*)
@@ -129,6 +162,10 @@
         ins%region_volume
       write(iw,'("               Number of guest atoms placed   = ", i0)')     &
         size(ins%center_atoms)
+      if (ins%use_distance) then
+        write(iw,'("               Distance criterion (A)         = ", &
+                   &f10.4," - ",es12.5)') ins%distance_min, ins%distance_max
+      end if
 
     end subroutine setup_binding
 
@@ -217,13 +254,25 @@
       real(8),            intent(in) :: box(3)
       logical                        :: is_bound
 
-      integer :: i, iatm, jatm, itype, jtype
+      integer :: i, iatm, jatm, itype, jtype, ihost
       real(8) :: d(3), r2, rcut2, rinv6, acoef, bcoef, rmin2, eps, u, energy
 
 
       is_bound = .true.
+
+      ! distance between the centers of mass
+      !
+      if (ins%use_distance) then
+        is_bound = is_in_distance_range(ins, coord, &
+                                        traj_bind(ins%ihost_distance), box)
+        if (.not. is_bound) return
+      end if
+
       if (ins%bound_energy == BoundEnergyNONE) return
 
+      ! guest-host interaction energy
+      !
+      ihost  = ins%ihost_energy
       rcut2  = ins%energy_cutoff ** 2
       energy = 0.0d0
 
@@ -231,8 +280,8 @@
         iatm  = ins%guest_atoms(i)
         itype = solute%ljtype(iatm)
 
-        do jatm = 1, traj_bind(2)%natm
-          d(:) = coord(:, iatm) - traj_bind(2)%coord(:, jatm, 1)
+        do jatm = 1, traj_bind(ihost)%natm
+          d(:) = coord(:, iatm) - traj_bind(ihost)%coord(:, jatm, 1)
           d(:) = d(:) - box(:) * anint(d(:) / box(:))
           r2   = d(1) * d(1) + d(2) * d(2) + d(3) * d(3)
           if (r2 > rcut2) cycle
@@ -270,31 +319,181 @@
     end function is_bound_state
 
 !-----------------------------------------------------------------------
-    subroutine write_bound_volume(kT, ins)
+    function is_in_distance_range(ins, coord, traj_host, box) result(is_in)
+!-----------------------------------------------------------------------
+!     distance between the center of mass of the guest atoms and that
+!     of the host atoms (the host is made whole by the minimum image
+!     from its first atom; minimum image for the distance)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_insertion), intent(in) :: ins
+      real(8),           intent(in) :: coord(:, :)
+      type(s_traj),      intent(in) :: traj_host
+      real(8),           intent(in) :: box(3)
+      logical                       :: is_in
+
+      integer :: i, iatm
+      real(8) :: com_guest(3), com_host(3), d(3), mass_sum, r
+
+
+      com_guest(:) = 0.0d0
+      mass_sum     = 0.0d0
+      do i = 1, size(ins%guest_distance_atoms)
+        iatm = ins%guest_distance_atoms(i)
+        com_guest(:) = com_guest(:) + ins%mass(iatm) * coord(:, iatm)
+        mass_sum     = mass_sum + ins%mass(iatm)
+      end do
+      com_guest(:) = com_guest(:) / mass_sum
+
+      com_host(:) = 0.0d0
+      mass_sum    = 0.0d0
+      do iatm = 1, traj_host%natm
+        d(:) = traj_host%coord(:, iatm, 1) - traj_host%coord(:, 1, 1)
+        d(:) = d(:) - box(:) * anint(d(:) / box(:))
+        com_host(:) = com_host(:) + traj_host%mass(iatm) * d(:)
+        mass_sum    = mass_sum + traj_host%mass(iatm)
+      end do
+      com_host(:) = traj_host%coord(:, 1, 1) + com_host(:) / mass_sum
+
+      d(:) = com_guest(:) - com_host(:)
+      d(:) = d(:) - box(:) * anint(d(:) / box(:))
+      r    = sqrt(d(1) * d(1) + d(2) * d(2) + d(3) * d(3))
+
+      is_in = (r >= ins%distance_min .and. r <= ins%distance_max)
+
+    end function is_in_distance_range
+
+!-----------------------------------------------------------------------
+    subroutine setup_bound_count(ndiv, ins)
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer,           intent(in)    :: ndiv
+      type(s_insertion), intent(inout) :: ins
+
+
+      allocate(ins%ratio_sum(ndiv), ins%nframe(ndiv))
+      ins%ratio_sum(:) = 0.0d0
+      ins%nframe(:)    = 0
+      ins%ntrial       = 0
+      ins%naccept      = 0
+
+    end subroutine setup_bound_count
+
+!-----------------------------------------------------------------------
+    subroutine start_bound_frame(ins)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_insertion), intent(inout) :: ins
+
+
+      ins%ntrial_frame0  = ins%ntrial
+      ins%naccept_frame0 = ins%naccept
+
+    end subroutine start_bound_frame
+
+!-----------------------------------------------------------------------
+    subroutine end_bound_frame(idiv, ins)
+!-----------------------------------------------------------------------
+!     acceptance ratio of this frame, accumulated for division idiv
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer,           intent(in)    :: idiv
+      type(s_insertion), intent(inout) :: ins
+
+      integer(8) :: ntrial
+
+
+      ntrial = ins%ntrial - ins%ntrial_frame0
+      if (ntrial == 0) return
+
+      ins%ratio_sum(idiv) = ins%ratio_sum(idiv)                       &
+                          + dble(ins%naccept - ins%naccept_frame0)    &
+                          / dble(ntrial)
+      ins%nframe(idiv)    = ins%nframe(idiv) + 1
+
+    end subroutine end_bound_frame
+
+!-----------------------------------------------------------------------
+    subroutine write_bound_volume(kT, output_dir, ins)
+!-----------------------------------------------------------------------
+!     V_B and dG_corr = - kT ln(V_B / V0) for each division and in total
+!     (error: standard error over the divisions)
 !-----------------------------------------------------------------------
       implicit none
 
       real(8),           intent(in) :: kT
+      character(*),      intent(in) :: output_dir
       type(s_insertion), intent(in) :: ins
 
-      integer :: io
-      real(8) :: bound_volume
+      integer :: io, idiv, ndiv, nvalid
+      real(8) :: prob, bound_volume, volume_div, error_volume
 
 
-      bound_volume = ins%region_volume * dble(ins%naccept) / dble(ins%ntrial)
+      ndiv = size(ins%nframe)
+      if (sum(ins%nframe) == 0) then
+        write(iw,'("Write_Bound_Volume> Error.")')
+        write(iw,'("No insertion is carried out.")')
+        stop
+      end if
 
-      call open_file("bound_volume.tt", io)
+      prob         = sum(ins%ratio_sum) / dble(sum(ins%nframe))
+      bound_volume = ins%region_volume * prob
+
+      call open_file(er_output_path(output_dir, "bound_volume.tt"), io)
       write(io,'("# Volume of the bound state B estimated from the insertions")')
-      write(io,'("# V_B = V_SDF * N_accept / N_trial")')
-      write(io,'("# dG_corr = - kT ln(V_B / V0),  V0 = ",f10.3," A^3 (1 M)")') &
-        StandardVolume
-      write(io,'("N_trial          = ", i20)')    ins%ntrial
-      write(io,'("N_accept         = ", i20)')    ins%naccept
-      write(io,'("V_SDF   (A^3)    = ", f20.6)')  ins%region_volume
-      write(io,'("V_B     (A^3)    = ", f20.6)')  bound_volume
+      write(io,'("#   P_B     = < N_accept / N_trial >_frame")')
+      write(io,'("#   V_B     = V_SDF * P_B")')
+      write(io,'("#   dG_corr = - kT ln(V_B / V0),  V0 = ",f10.3, &
+                 &" A^3 (1 M),  kT = ",f10.6," kcal/mol")') StandardVolume, kT
+      write(io,'("#")')
+      write(io,'("# division     N_frame             P_B         V_B (A^3)", &
+                 &"  dG_corr (kcal/mol)")')
+
+      nvalid       = 0
+      error_volume = 0.0d0
+      do idiv = 1, ndiv
+        if (ins%nframe(idiv) == 0) then
+          write(io,'(i10, i12, a)') idiv, 0, "   (no frame)"
+          cycle
+        end if
+        volume_div = ins%region_volume * ins%ratio_sum(idiv) &
+                   / dble(ins%nframe(idiv))
+        if (volume_div > 0.0d0) then
+          write(io,'(i10, i12, es16.7, f18.6, f20.6)') idiv, ins%nframe(idiv), &
+            volume_div / ins%region_volume, volume_div,                      &
+            - kT * log(volume_div / StandardVolume)
+        else
+          write(io,'(i10, i12, es16.7, f18.6, a20)') idiv, ins%nframe(idiv),   &
+            0.0d0, 0.0d0, "-"
+        end if
+        nvalid       = nvalid + 1
+        error_volume = error_volume + (volume_div - bound_volume) ** 2
+      end do
+
+      write(io,'("#")')
+      write(io,'("N_trial              = ", i20)')   ins%ntrial
+      write(io,'("N_accept             = ", i20)')   ins%naccept
+      write(io,'("V_SDF   (A^3)        = ", f20.6)') ins%region_volume
+      write(io,'("P_B                  = ", es20.7)') prob
+      write(io,'("V_B     (A^3)        = ", f20.6)') bound_volume
+
       if (bound_volume > 0.0d0) then
-        write(io,'("dG_corr (kcal/mol) = ", f18.6)') &
+        write(io,'("dG_corr (kcal/mol)   = ", f20.6)') &
           - kT * log(bound_volume / StandardVolume)
+        if (nvalid > 1) then
+          error_volume = sqrt(error_volume / dble(nvalid * (nvalid - 1)))
+          write(io,'("error of V_B (A^3)   = ", f20.6, &
+                     &"  (standard error over divisions)")') error_volume
+          write(io,'("error of dG_corr     = ", f20.6, &
+                     &"  (kT * error of V_B / V_B)")') &
+            kT * error_volume / bound_volume
+        end if
+      else
+        write(io,'("dG_corr (kcal/mol)   = ", a20, "  (no accepted insertion)")') "-"
       end if
       close(io)
 

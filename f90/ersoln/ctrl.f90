@@ -8,6 +8,7 @@ module mod_ctrl
   use mod_com
   use mod_er_mesh
   use mod_er_energy
+  use mod_er_dist
   implicit none
 
   ! constants
@@ -31,6 +32,9 @@ module mod_ctrl
     integer              :: ndiv          = 1
     logical              :: self_weight   = .false.  ! wgtslf in ERmod
     integer              :: solute_species = 1       ! for plural solutes
+    logical              :: calc_or_state = .false.  ! use_eror in eror-bfe
+    character(len=MaxChar) :: refs_dist_prefix = "../refs/engref"
+    character(len=MaxChar) :: output_dir = "./"   ! directory of output files
     integer, allocatable :: mode(:)                  ! (nmolinfo)
   end type s_option
 
@@ -110,6 +114,9 @@ module mod_ctrl
       integer                :: ndiv         = 1
       logical                :: self_weight  = .false.
       integer                :: solute_species = 1
+      logical                :: calc_or_state = .false.
+      character(len=MaxChar) :: refs_dist_prefix = "../refs/engref"
+      character(len=MaxChar) :: output_dir = "./"
       character(len=MaxChar) :: mode(MaxMolInfo)
 
       integer :: i, ierr
@@ -120,6 +127,9 @@ module mod_ctrl
                               ndiv,        &
                               self_weight, &
                               solute_species, &
+                              calc_or_state,  &
+                              refs_dist_prefix, &
+                              output_dir,     &
                               mode
 
 
@@ -138,6 +148,10 @@ module mod_ctrl
       write(iw,'("ndiv         = ", i0)')    ndiv
       write(iw,'("self_weight  = ", a)')     get_tof(self_weight)
       write(iw,'("solute_species = ", i0)')  solute_species
+      write(iw,'("output_dir     = ", a)')   trim(output_dir)
+      write(iw,'("calc_or_state  = ", a)')   get_tof(calc_or_state)
+      if (calc_or_state) &
+        write(iw,'("refs_dist_prefix = ", a)') trim(refs_dist_prefix)
       write(iw,'("mode         = ", 50(a,2x))') (trim(mode(i)), i = 1, nmolinfo)
 
       option%ensemble = get_opt(ensemble, EnsembleTypes, ierr)
@@ -174,6 +188,11 @@ module mod_ctrl
       option%ndiv        = ndiv
       option%self_weight = self_weight
       option%solute_species = solute_species
+      option%calc_or_state  = calc_or_state
+      option%refs_dist_prefix = refs_dist_prefix
+
+      option%output_dir     = output_dir
+      call setup_er_output_dir(option%output_dir)
 
     end subroutine read_ctrl_option
 !-----------------------------------------------------------------------

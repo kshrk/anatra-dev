@@ -100,7 +100,7 @@ module mod_reac
           state(ifile)%nBevents  = 0
           state(ifile)%nUBevents = 0
           do imol = 1, nmol
-            if (state(ifile)%quench_step(imol) < state(ifile)%nstep) then
+            if (state(ifile)%quench_step(imol) <= state(ifile)%nstep) then
               state(ifile)%nBevents = state(ifile)%nBevents + 1
             end if
           end do

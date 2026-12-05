@@ -8,6 +8,7 @@ module mod_ctrl
   use mod_com
   use mod_er_mesh
   use mod_er_energy
+  use mod_er_dist
   implicit none
 
   ! constants
@@ -66,6 +67,8 @@ module mod_ctrl
     integer                :: seed           = 1
     integer                :: max_trial      = 10000
     logical                :: stop_failed_insertion = .true.
+    logical                :: calc_standard_correction = .false. ! V_B only
+    character(len=MaxChar) :: output_dir = "./"   ! directory of output files
     character(len=MaxChar) :: ftraj_solute   = ""
     integer, allocatable   :: mode(:)                    ! (nmolinfo)
   end type s_option
@@ -84,6 +87,10 @@ module mod_ctrl
     real(8)                :: bound_energy_min   = - huge(1.0d0)
     real(8)                :: bound_energy_max   =   huge(1.0d0)
     real(8)                :: bound_energy_cutoff = 12.0d0
+    character(len=MaxChar) :: molinfo_guest_distance = "" ! guest atoms (COM)
+    character(len=MaxChar) :: molinfo_host_distance  = "" ! host atoms (COM)
+    real(8)                :: bound_distance_min = 0.0d0
+    real(8)                :: bound_distance_max = huge(1.0d0)
   end type s_binding
 
   ! subroutines
@@ -117,12 +124,26 @@ module mod_ctrl
       call open_file(f_ctrl, io, stat = 'old')
         call read_ctrl_input  (io, input)
         call read_ctrl_trajopt(io, trajopt)
-        call read_ctrl_energy (io, energy)
-        call read_ctrl_hist   (io, hist)
         call read_ctrl_option (io, trajopt%nmolinfo, option)
+        if (.not. option%calc_standard_correction) then
+          call read_ctrl_energy(io, energy)
+          call read_ctrl_hist  (io, hist)
+        end if
         if (option%insertion == InsertionBINDING) &
           call read_ctrl_binding(io, binding)
       close(io)
+
+      ! calc_standard_correction = .true. : only the volume of the bound
+      ! state is computed without the solute-solvent energy (standard-state
+      ! correction), which needs the binding mode
+      !
+      if (option%calc_standard_correction .and. &
+          option%insertion /= InsertionBINDING) then
+        write(iw,'("Read_Ctrl> Error.")')
+        write(iw,'("calc_standard_correction = .true. is available only ", &
+                   &"with insertion = BINDING.")')
+        stop
+      end if
 
       if (input%ntraj == 0) then
         write(iw,'("Read_Ctrl> Error.")')
@@ -157,7 +178,8 @@ module mod_ctrl
 
       ! as in ERmod, the self-energy weight is used only with PME
       !
-      if (energy%elec_type /= ElecTypePME .and. option%self_weight) then
+      if (.not. option%calc_standard_correction .and. &
+          energy%elec_type /= ElecTypePME .and. option%self_weight) then
         option%self_weight = .false.
         write(iw,'("Read_Ctrl> self_weight is set to .false. ", &
                    &"(elec_type is not PME)")')
@@ -185,6 +207,8 @@ module mod_ctrl
       integer                :: seed           = 1
       integer                :: max_trial      = 10000
       logical                :: stop_failed_insertion = .true.
+      logical                :: calc_standard_correction = .false.
+      character(len=MaxChar) :: output_dir     = "./"
       character(len=MaxChar) :: ftraj_solute   = ""
       character(len=MaxChar) :: mode(MaxMolInfo)
 
@@ -201,6 +225,8 @@ module mod_ctrl
                               seed,                  &
                               max_trial,             &
                               stop_failed_insertion, &
+                              calc_standard_correction, &
+                              output_dir,            &
                               ftraj_solute,          &
                               mode
 
@@ -225,6 +251,9 @@ module mod_ctrl
       write(iw,'("seed         = ", i0)')    seed
       write(iw,'("max_trial    = ", i0)')    max_trial
       write(iw,'("stop_failed_insertion = ", a)') get_tof(stop_failed_insertion)
+      write(iw,'("calc_standard_correction = ", a)') &
+        get_tof(calc_standard_correction)
+      write(iw,'("output_dir   = ", a)')     trim(output_dir)
       write(iw,'("ftraj_solute = ", a)')     trim(ftraj_solute)
       write(iw,'("mode         = ", 50(a,2x))') (trim(mode(i)), i = 1, nmolinfo)
 
@@ -273,7 +302,11 @@ module mod_ctrl
       option%seed                  = seed
       option%max_trial             = max_trial
       option%stop_failed_insertion = stop_failed_insertion
+      option%calc_standard_correction = calc_standard_correction
       option%ftraj_solute          = ftraj_solute
+
+      option%output_dir            = output_dir
+      call setup_er_output_dir(option%output_dir)
 
     end subroutine read_ctrl_option
 
@@ -296,6 +329,10 @@ module mod_ctrl
       real(8)                :: bound_energy_min     = - huge(1.0d0)
       real(8)                :: bound_energy_max     =   huge(1.0d0)
       real(8)                :: bound_energy_cutoff  = 12.0d0
+      character(len=MaxChar) :: molinfo_guest_distance = ""
+      character(len=MaxChar) :: molinfo_host_distance  = ""
+      real(8)                :: bound_distance_min   = 0.0d0
+      real(8)                :: bound_distance_max   = huge(1.0d0)
 
       integer :: ierr
 
@@ -309,7 +346,11 @@ module mod_ctrl
                                bound_energy,         &
                                bound_energy_min,     &
                                bound_energy_max,     &
-                               bound_energy_cutoff
+                               bound_energy_cutoff,  &
+                               molinfo_guest_distance, &
+                               molinfo_host_distance,  &
+                               bound_distance_min,   &
+                               bound_distance_max
 
 
       rewind iunit
@@ -328,6 +369,10 @@ module mod_ctrl
       write(iw,'("bound_energy_min     = ", es15.7)') bound_energy_min
       write(iw,'("bound_energy_max     = ", es15.7)') bound_energy_max
       write(iw,'("bound_energy_cutoff  = ", f15.7)')  bound_energy_cutoff
+      write(iw,'("molinfo_guest_distance = ", a)')    trim(molinfo_guest_distance)
+      write(iw,'("molinfo_host_distance  = ", a)')    trim(molinfo_host_distance)
+      write(iw,'("bound_distance_min   = ", es15.7)') bound_distance_min
+      write(iw,'("bound_distance_max   = ", es15.7)') bound_distance_max
 
       binding%bound_energy = get_opt(bound_energy, BoundEnergyTypes, ierr)
       if (ierr /= 0) then
@@ -353,6 +398,22 @@ module mod_ctrl
         end if
       end if
 
+      ! distance criterion: used when both atom groups are given
+      !
+      if ((trim(molinfo_guest_distance) == "") .neqv. &
+          (trim(molinfo_host_distance)  == "")) then
+        write(iw,'("Read_Ctrl_Binding> Error.")')
+        write(iw,'("Both molinfo_guest_distance and molinfo_host_distance ", &
+                   &"are necessary for the distance criterion.")')
+        stop
+      end if
+
+      if (bound_distance_min > bound_distance_max) then
+        write(iw,'("Read_Ctrl_Binding> Error.")')
+        write(iw,'("bound_distance_min is larger than bound_distance_max.")')
+        stop
+      end if
+
       binding%fsdf                 = fsdf
       binding%fhost_ref            = fhost_ref
       binding%molinfo_host_fit     = molinfo_host_fit
@@ -363,6 +424,10 @@ module mod_ctrl
       binding%bound_energy_min     = bound_energy_min
       binding%bound_energy_max     = bound_energy_max
       binding%bound_energy_cutoff  = bound_energy_cutoff
+      binding%molinfo_guest_distance = molinfo_guest_distance
+      binding%molinfo_host_distance  = molinfo_host_distance
+      binding%bound_distance_min   = bound_distance_min
+      binding%bound_distance_max   = bound_distance_max
 
     end subroutine read_ctrl_binding
 !-----------------------------------------------------------------------

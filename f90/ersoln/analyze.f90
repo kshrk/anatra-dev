@@ -135,7 +135,12 @@ module mod_analyze
       !
       call setup_er_mesh(hist, system%nspecies, mesh)
       call setup_er_dist(mesh, option%ndiv, option%temperature, .true.,   &
-                         option%self_weight, .false., dist)
+                         option%self_weight, .false., dist, option%output_dir)
+
+      ! OR state for the ER-OR method (engovl, avovl.tt, Prob_Result)
+      !
+      if (option%calc_or_state) &
+        call setup_er_dist_or(mesh, option%refs_dist_prefix, dist)
 
       if (energy%elec_type == ElecTypePME) then
         call setup_er_pme(energy, system, pme)
@@ -161,7 +166,7 @@ module mod_analyze
 
       ! Main loop
       !
-      call open_file("flcuv.tt", io_flcuv)
+      call open_file(er_output_path(option%output_dir, "flcuv.tt"), io_flcuv)
 
       write(iw,*)
       write(iw,'("Analyze> Start the calculation of energy distributions")')

@@ -82,8 +82,8 @@
       real(8),                   intent(out)   :: coord(:, :)
       logical,                   intent(out)   :: accepted
 
-      integer :: iatm, ivoxel, itrial
-      real(8) :: rot(3, 3), pos(3), center(3), r(4)
+      integer :: iatm, itrial
+      real(8) :: rot(3, 3), pos(3)
 
 
       accepted = .true.
@@ -117,28 +117,7 @@
         do itrial = 1, option%max_trial
           ins%ntrial = ins%ntrial + 1
 
-          ! point in the binding region (SDF frame -> laboratory frame)
-          r(1:4) = (/grnd(), grnd(), grnd(), grnd()/)
-          ivoxel = min(int(r(1) * ins%nvoxel) + 1, ins%nvoxel)
-          pos(:) = ins%voxel(:, ivoxel) + ins%voxel_size(:) * (r(2:4) - 0.5d0)
-          call operate_trrot(ins%host_fit, 1, pos)
-
-          ! random orientation, then the guest center is placed on pos
-          call random_rotation(rot)
-          do iatm = 1, ins%natm
-            coord(:, iatm) = matmul(rot, ins%conf(:, iatm))
-          end do
-
-          center(:) = 0.0d0
-          do iatm = 1, size(ins%center_atoms)
-            center(:) = center(:) + ins%mass(ins%center_atoms(iatm)) &
-                                  * coord(:, ins%center_atoms(iatm))
-          end do
-          center(:) = center(:) / sum(ins%mass(ins%center_atoms))
-
-          do iatm = 1, ins%natm
-            coord(:, iatm) = coord(:, iatm) - center(:) + pos(:)
-          end do
+          call place_guest_in_region(ins, coord)
 
           if (is_bound_state(ins, coord, solute, ljtable, traj_bind, &
                              system%box)) then
@@ -160,6 +139,47 @@
       end select
 
     end subroutine insert_solute
+
+!-----------------------------------------------------------------------
+    subroutine place_guest_in_region(ins, coord)
+!-----------------------------------------------------------------------
+!     one trial configuration of the guest for insertion = BINDING:
+!     the guest center is placed uniformly in the SDF region (SDF frame ->
+!     laboratory frame through the host fitting) with random orientation
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_insertion), intent(inout) :: ins
+      real(8),           intent(out)   :: coord(:, :)
+
+      integer :: iatm, ivoxel
+      real(8) :: rot(3, 3), pos(3), center(3), r(4)
+
+
+      ! point in the binding region (SDF frame -> laboratory frame)
+      r(1:4) = (/grnd(), grnd(), grnd(), grnd()/)
+      ivoxel = min(int(r(1) * ins%nvoxel) + 1, ins%nvoxel)
+      pos(:) = ins%voxel(:, ivoxel) + ins%voxel_size(:) * (r(2:4) - 0.5d0)
+      call operate_trrot(ins%host_fit, 1, pos)
+
+      ! random orientation, then the guest center is placed on pos
+      call random_rotation(rot)
+      do iatm = 1, ins%natm
+        coord(:, iatm) = matmul(rot, ins%conf(:, iatm))
+      end do
+
+      center(:) = 0.0d0
+      do iatm = 1, size(ins%center_atoms)
+        center(:) = center(:) + ins%mass(ins%center_atoms(iatm)) &
+                              * coord(:, ins%center_atoms(iatm))
+      end do
+      center(:) = center(:) / sum(ins%mass(ins%center_atoms))
+
+      do iatm = 1, ins%natm
+        coord(:, iatm) = coord(:, iatm) - center(:) + pos(:)
+      end do
+
+    end subroutine place_guest_in_region
 
 !-----------------------------------------------------------------------
     subroutine random_rotation(rot)

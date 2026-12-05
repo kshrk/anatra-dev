@@ -76,7 +76,8 @@ module mod_prmtop
   public   :: read_prmtop
   public   :: seek_prmtop_next_flag
   private  :: seek_prmtop_flag
-  private  :: read_prmtop_integer 
+  private  :: get_prmtop_format
+  private  :: read_prmtop_integer
   private  :: read_prmtop_real
 
   contains
@@ -91,20 +92,22 @@ module mod_prmtop
       character(len=MaxChar), intent(in)  :: fprmtop
       type(s_prmtop),         intent(out) :: prmtop 
 
-      integer :: i, j, k
-      integer :: i10, ires, nsize 
+      integer :: nsize
       integer :: iunit, ierr
       integer :: pts(npsize)
 
 
       iunit = UnitPRMTOP
-      open(iunit, file=trim(fprmtop))
+      open(iunit, file=trim(fprmtop), status='old', iostat=ierr)
+      if (ierr /= 0) then
+        write(iw,'("Read_Prmtop> Error.")')
+        write(iw,'("Cannot open ", a)') trim(fprmtop)
+        stop
+      end if
 
       ! read POINTERS
       !
-      nsize = npsize 
-      call seek_prmtop_flag(iunit, 'POINTERS', ierr)
-      call read_prmtop_integer(iunit, nsize, pts)
+      call read_prmtop_integer(iunit, 'POINTERS', npsize, pts)
 
       prmtop%natom    = pts(1)
       prmtop%ntypes   = pts(2)
@@ -138,92 +141,90 @@ module mod_prmtop
       prmtop%ifcap    = pts(30)
       prmtop%numextra = pts(31)
 
-      ! read ATOM_TYPE_INDEX 
+      ! read ATOM_TYPE_INDEX
       !
       allocate(prmtop%iac(prmtop%natom))
-      !write(iw,'("ATOM_TYPE_INDEX")')
-      call seek_prmtop_flag(iunit, 'ATOM_TYPE_INDEX', ierr)
-      call read_prmtop_integer(iunit, prmtop%natom, prmtop%iac)
+      call read_prmtop_integer(iunit, 'ATOM_TYPE_INDEX', prmtop%natom, &
+                               prmtop%iac)
 
       ! read NONBONDED_PARM_INDEX
       !
       nsize = prmtop%ntypes * prmtop%ntypes
       allocate(prmtop%ico(nsize))
-      !write(iw,'("NONBONDED_PARM_INDEX")')
-      call seek_prmtop_flag(iunit, 'NONBONDED_PARM_INDEX', ierr)
-      call read_prmtop_integer(iunit, nsize, prmtop%ico)
+      call read_prmtop_integer(iunit, 'NONBONDED_PARM_INDEX', nsize, prmtop%ico)
 
       ! read LENNARD_JONES_ACOEF
       !
       nsize = prmtop%ntypes * (prmtop%ntypes + 1) / 2
       allocate(prmtop%cn1(nsize))
-      !write(iw,'("LENNARD_JONES_ACOEF")')
-      call seek_prmtop_flag(iunit, 'LENNARD_JONES_ACOEF', ierr)
-      call read_prmtop_real(iunit, nsize, prmtop%cn1)
+      call read_prmtop_real(iunit, 'LENNARD_JONES_ACOEF', nsize, prmtop%cn1)
 
       ! read LENNARD_JONES_BCOEF
       !
       nsize = prmtop%ntypes * (prmtop%ntypes + 1) / 2
       allocate(prmtop%cn2(nsize))
-      !write(iw,'("LENNARD_JONES_BCOEF")')
-      call seek_prmtop_flag(iunit, 'LENNARD_JONES_BCOEF', ierr)
-      call read_prmtop_real(iunit, nsize, prmtop%cn2)
+      call read_prmtop_real(iunit, 'LENNARD_JONES_BCOEF', nsize, prmtop%cn2)
 
-      ! read CHARGE 
+      ! read CHARGE
       !
       nsize = prmtop%natom
       allocate(prmtop%charge(nsize))
-      !write(iw,'("CHARGE")')
-      call seek_prmtop_flag(iunit, 'CHARGE', ierr)
-      call read_prmtop_real(iunit, nsize, prmtop%charge)
+      call read_prmtop_real(iunit, 'CHARGE', nsize, prmtop%charge)
 
       ! read NUMBER_EXCLUDED_ATOMS
       !
       nsize = prmtop%natom
       allocate(prmtop%num_excl_atm(nsize))
-      !write(iw,'("NUMBER_EXCLUDED_ATOMS")')
-      call seek_prmtop_flag(iunit, 'NUMBER_EXCLUDED_ATOMS', ierr)
-      call read_prmtop_integer(iunit, nsize, prmtop%num_excl_atm)
+      call read_prmtop_integer(iunit, 'NUMBER_EXCLUDED_ATOMS', nsize, &
+                               prmtop%num_excl_atm)
 
       ! read EXCLUDED_ATOMS_LIST
       !
       nsize = prmtop%nnb
       allocate(prmtop%excl_atm_list(nsize))
-      !write(iw,'("EXCLUDED_ATOMS_LIST")')
-      call seek_prmtop_flag(iunit, 'EXCLUDED_ATOMS_LIST', ierr)
-      call read_prmtop_integer(iunit, nsize, prmtop%excl_atm_list)
+      call read_prmtop_integer(iunit, 'EXCLUDED_ATOMS_LIST', nsize, &
+                               prmtop%excl_atm_list)
 
-      ! read SCEE_SCALE_FACTOR 
+      ! read SCEE_SCALE_FACTOR and SCNB_SCALE_FACTOR
+      ! (absent in prmtop files older than Amber 11: Amber defaults are used)
       !
       nsize = prmtop%nptra
       allocate(prmtop%scee_scale_fact(nsize))
-      !write(iw,'("SCEE_SCALE_FACTOR")')
-      call seek_prmtop_flag(iunit, 'SCEE_SCALE_FACTOR', ierr)
-      call read_prmtop_real(iunit, nsize, prmtop%scee_scale_fact)
-
-      ! read SCNB_SCALE_FACTOR 
-      !
-      nsize = prmtop%nptra
       allocate(prmtop%scnb_scale_fact(nsize))
-      !write(iw,'("SCNB_SCALE_FACTOR")')
-      call seek_prmtop_flag(iunit, 'SCNB_SCALE_FACTOR', ierr)
-      call read_prmtop_real(iunit, nsize, prmtop%scnb_scale_fact)
 
-      ! read DIHEDRALS_INC_HYDROGEN 
+      call seek_prmtop_flag(iunit, 'SCEE_SCALE_FACTOR', ierr)
+      if (ierr == 0) then
+        call read_prmtop_real(iunit, 'SCEE_SCALE_FACTOR', nsize, &
+                              prmtop%scee_scale_fact)
+      else
+        prmtop%scee_scale_fact(:) = 1.2d0
+        write(iw,'("Read_Prmtop> SCEE_SCALE_FACTOR is not found. ", &
+                   &"1.2 is used.")')
+      end if
+
+      call seek_prmtop_flag(iunit, 'SCNB_SCALE_FACTOR', ierr)
+      if (ierr == 0) then
+        call read_prmtop_real(iunit, 'SCNB_SCALE_FACTOR', nsize, &
+                              prmtop%scnb_scale_fact)
+      else
+        prmtop%scnb_scale_fact(:) = 2.0d0
+        write(iw,'("Read_Prmtop> SCNB_SCALE_FACTOR is not found. ", &
+                   &"2.0 is used.")')
+      end if
+
+      ! read DIHEDRALS_INC_HYDROGEN
       !
       nsize = prmtop%nphih * 5
       allocate(prmtop%dihed_inc_hyd(nsize))
-      !write(iw,'("DIHEDRALS_INC_HYDROGEN")')
-      call seek_prmtop_flag(iunit, 'DIHEDRALS_INC_HYDROGEN', ierr)
-      call read_prmtop_integer(iunit, nsize, prmtop%dihed_inc_hyd)
+      call read_prmtop_integer(iunit, 'DIHEDRALS_INC_HYDROGEN', nsize, &
+                               prmtop%dihed_inc_hyd)
 
-      ! read DIHEDRALS_WITHOUHT_HYDROGEN 
+      ! read DIHEDRALS_WITHOUT_HYDROGEN
       !
       nsize = prmtop%nphia * 5
       allocate(prmtop%dihed_wo_hyd(nsize))
-      !write(iw,'("DIHEDRALS_WITHOUT_HYDROGEN")')
-      call seek_prmtop_flag(iunit, 'DIHEDRALS_WITHOUT_HYDROGEN', ierr)
-      call read_prmtop_integer(iunit, nsize, prmtop%dihed_wo_hyd)
+      call read_prmtop_integer(iunit, 'DIHEDRALS_WITHOUT_HYDROGEN', nsize, &
+                               prmtop%dihed_wo_hyd)
 
       close(iunit)
 
@@ -267,159 +268,178 @@ module mod_prmtop
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine seek_prmtop_flag(iunit, flag, ierr) 
+    subroutine seek_prmtop_flag(iunit, flag, ierr, fmt)
+!-----------------------------------------------------------------------
+!     position the file just after the %FLAG line of flag (ierr = 0),
+!     or ierr = 1 if the flag is not found.
+!     fmt (optional) returns the Fortran format of the data given by
+!     the %FORMAT line that follows the %FLAG line, e.g. "(10I8)";
+!     the file is then positioned at the first data line.
 !-----------------------------------------------------------------------
       implicit none
 
       integer,                intent(in)  :: iunit
       character(*),           intent(in)  :: flag
       integer,                intent(out) :: ierr
+      character(*), optional, intent(out) :: fmt
 
-      character(len=MaxChar) :: line, c1, c2, percheck 
-      logical                :: is_found
+      character(len=MaxChar) :: line, c1, c2
+      integer                :: iostat_read
 
 
       rewind iunit
+      ierr = 1
 
-      is_found = .false.
-      ierr = 0
-      do while (.not. is_found)
+      do while (.true.)
+        read(iunit,'(a)',iostat=iostat_read) line
+        if (iostat_read /= 0) return
 
-        read(iunit,'(a)',end=100) line
+        if (line(1:5) /= '%FLAG') cycle
 
-        if (line(1:5) == '%FLAG') then
-          read(line,*) c1, c2
-          if (trim(c2) == trim(flag)) then
-            is_found = .true.
-            ! Skip FORMAT line
-            do while (.true.)
-              read(iunit,'(a)') percheck
-              if (percheck(1:1) /= '%') then
-                backspace(iunit)
-                exit
-              end if 
-            end do
-
-          end if
+        c2 = ''
+        read(line,*,iostat=iostat_read) c1, c2
+        if (trim(c2) == trim(flag)) then
+          ierr = 0
+          exit
         end if
-
       end do
 
-      100 continue
+      if (present(fmt)) call get_prmtop_format(iunit, flag, fmt)
 
-      if (.not. is_found) then
-        ierr = 1 
-      end if
-
-
-    end subroutine seek_prmtop_flag 
+    end subroutine seek_prmtop_flag
 !-----------------------------------------------------------------------
-!
+
 !-----------------------------------------------------------------------
-    subroutine read_prmtop_integer(iunit, nsize, arr) 
+    subroutine get_prmtop_format(iunit, flag, fmt)
+!-----------------------------------------------------------------------
+!     read the %FORMAT line (and skip %COMMENT lines) after %FLAG flag;
+!     %FORMAT(10I8) gives fmt = "(10I8)"
 !-----------------------------------------------------------------------
       implicit none
 
-      integer, intent(in)  :: iunit
-      integer, intent(in)  :: nsize
-      integer, intent(out) :: arr(nsize) 
+      integer,      intent(in)  :: iunit
+      character(*), intent(in)  :: flag
+      character(*), intent(out) :: fmt
 
-      integer, parameter   :: ncolmax = 20 
-
-      integer                :: i, j, k
-      integer                :: i10, ires, nl
-      integer                :: ierr, icol, ncol
-      integer                :: col(ncolmax+1)
       character(len=MaxChar) :: line
+      integer                :: ibeg, iend, iostat_read
 
 
-      ! Check # of columns
-      !
-      read(iunit,'(a)') line
-      backspace(iunit)
+      fmt = ''
 
-      ncol = ncolmax + 1
-100   ncol = ncol - 1
-      if (ncol == 0) then
-        write(iw,'("Read_Prmtop_Real> Error.")')
-        write(iw,'("No data on FLAG.")')
+      do while (.true.)
+        read(iunit,'(a)',iostat=iostat_read) line
+        if (iostat_read /= 0) exit
+
+        if (line(1:7) == '%FORMAT') then
+          ibeg = index(line, '(')
+          iend = index(line, ')', back = .true.)
+          if (ibeg > 0 .and. iend > ibeg + 1) then
+            fmt = '(' // trim(adjustl(line(ibeg+1:iend-1))) // ')'
+          end if
+        else if (line(1:8) == '%COMMENT') then
+          cycle
+        else
+          ! first data line (or the next %FLAG for an empty section)
+          backspace(iunit)
+          exit
+        end if
+      end do
+
+      if (fmt == '') then
+        write(iw,'("Read_Prmtop> Error.")')
+        write(iw,'("%FORMAT of ", a, " is not found or invalid.")') trim(flag)
         stop
       end if
 
-      read(line,*,iostat=ierr) (col(icol), icol = 1, ncol)
+    end subroutine get_prmtop_format
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine read_prmtop_integer(iunit, flag, nsize, arr)
+!-----------------------------------------------------------------------
+!     read nsize integers of %FLAG flag with the format in %FORMAT
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer,      intent(in)  :: iunit
+      character(*), intent(in)  :: flag
+      integer,      intent(in)  :: nsize
+      integer,      intent(out) :: arr(nsize)
+
+      character(len=MaxChar) :: fmt, errmsg
+      integer                :: i, ierr
+
+
+      call seek_prmtop_flag(iunit, flag, ierr, fmt)
       if (ierr /= 0) then
-        go to 100
+        write(iw,'("Read_Prmtop_Integer> Error.")')
+        write(iw,'("%FLAG ", a, " is not found.")') trim(flag)
+        stop
       end if
 
-      nl  = ncol
-      !nl   = 10
+      if (scan(fmt, 'Ii') == 0) then
+        write(iw,'("Read_Prmtop_Integer> Error.")')
+        write(iw,'("%FORMAT", a, " of ", a, " is not an integer format.")') &
+          trim(fmt), trim(flag)
+        stop
+      end if
 
-      i10  = nsize / nl 
-      ires = nsize - i10 * nl 
-      arr  = 0
+      arr(:) = 0
+      if (nsize == 0) return
 
-      j    = 0
-      do i = 1, i10
-        read(iunit,*) (arr(j+k), k = 1, nl)
-        j = j + nl 
-      end do
-      if (ires /= 0) then
-        read(iunit,*)   (arr(j+k), k = 1, ires)
+      read(iunit, fmt, iostat=ierr, iomsg=errmsg) (arr(i), i = 1, nsize)
+      if (ierr /= 0) then
+        write(iw,'("Read_Prmtop_Integer> Error.")')
+        write(iw,'("Failed to read ", i0, " data of ", a, " with format ", &
+                   &a)') nsize, trim(flag), trim(fmt)
+        write(iw,'(a)') trim(errmsg)
+        stop
       end if
 
     end subroutine read_prmtop_integer
 !-----------------------------------------------------------------------
-!
+
 !-----------------------------------------------------------------------
-    subroutine read_prmtop_real(iunit, nsize, arr) 
+    subroutine read_prmtop_real(iunit, flag, nsize, arr)
+!-----------------------------------------------------------------------
+!     read nsize reals of %FLAG flag with the format in %FORMAT
 !-----------------------------------------------------------------------
       implicit none
 
-      integer, intent(in)  :: iunit
-      integer, intent(in)  :: nsize
-      real(8), intent(out) :: arr(nsize) 
+      integer,      intent(in)  :: iunit
+      character(*), intent(in)  :: flag
+      integer,      intent(in)  :: nsize
+      real(8),      intent(out) :: arr(nsize)
 
-      integer, parameter   :: ncolmax = 5 
-
-      integer                :: i, j, k
-      integer                :: il, ires, nl
-      integer                :: ierr, icol, ncol
-      real(8)                :: col(ncolmax+1) 
-      character(len=MaxChar) :: line
+      character(len=MaxChar) :: fmt, errmsg
+      integer                :: i, ierr
 
 
-      ! check # of columns
-      !
-      read(iunit,'(a)') line
-      backspace(iunit)
-
-      ncol = ncolmax + 1
-100   ncol = ncol - 1
-      if (ncol == 0) then
+      call seek_prmtop_flag(iunit, flag, ierr, fmt)
+      if (ierr /= 0) then
         write(iw,'("Read_Prmtop_Real> Error.")')
-        write(iw,'("No data on FLAG.")')
+        write(iw,'("%FLAG ", a, " is not found.")') trim(flag)
         stop
       end if
 
-      read(line,*,iostat=ierr) (col(icol), icol = 1, ncol)
-      if (ierr /= 0) then
-        go to 100
+      if (scan(fmt, 'EeFfDdGg') == 0) then
+        write(iw,'("Read_Prmtop_Real> Error.")')
+        write(iw,'("%FORMAT", a, " of ", a, " is not a real format.")') &
+          trim(fmt), trim(flag)
+        stop
       end if
 
-      nl  = ncol
-      !nl = 5
+      arr(:) = 0.0d0
+      if (nsize == 0) return
 
-      il   = nsize / nl 
-      ires = nsize - il * nl 
-      arr  = 0
-
-      j    = 0
-      do i = 1, il
-        read(iunit,*) (arr(j+k), k = 1, nl)
-        j = j + nl 
-      end do
-      if (ires /= 0) then
-        read(iunit,*)   (arr(j+k), k = 1, ires)
+      read(iunit, fmt, iostat=ierr, iomsg=errmsg) (arr(i), i = 1, nsize)
+      if (ierr /= 0) then
+        write(iw,'("Read_Prmtop_Real> Error.")')
+        write(iw,'("Failed to read ", i0, " data of ", a, " with format ", &
+                   &a)') nsize, trim(flag), trim(fmt)
+        write(iw,'(a)') trim(errmsg)
+        stop
       end if
 
     end subroutine read_prmtop_real

@@ -8,6 +8,15 @@
 !    in engproc.F90 of ERmod 1.0.4, so that the output files are identical
 !    to those of ERmod.
 !
+!    The mesh parameters can be given for each species in a file of the
+!    same format as EcdInfo of ERmod (ecprread = 1), specified by fecdinfo:
+!      line 1         : comment
+!      species 0      : 0  eclbin ecfbin ec0bin finfac ecdmin ecfmns ecdcen eccore
+!                       (self energy of the solute; no core region)
+!      species i (>0) : i  eclbin ecfbin ec0bin finfac ecdmin ecfmns ecdcen eccore
+!                          ecdmax pecore
+!    The species not listed in the file use the values in &hist_param.
+!
 !    (c) Copyright 2026 Osaka Univ. All rights reserved.
 !
 !-------------------------------------------------------------------------------
@@ -23,6 +32,7 @@ module mod_er_mesh
   integer, parameter :: MeshRegionMax  = 5      ! linear regions of the mesh
   integer, parameter :: MeshSizeMax    = 10000  ! max. bins for one species
   integer, parameter :: SpeciesSelf    = 0      ! species id of self energy
+  real(8), parameter :: EccoreTiny     = 1.0d-30 ! tiny in ERmod
 
   ! structures
   !
@@ -39,6 +49,7 @@ module mod_er_mesh
     real(8) :: ec0bin =  2.0d-4   ! very fine linear mesh width near ecdcen
     real(8) :: finfac = 10.0d0    ! margin of the low-energy side (x ecfbin)
     integer :: pecore = 200       ! number of bins in the core region
+    character(len=MaxChar) :: fecdinfo = ""   ! EcdInfo (parameters per species)
   end type s_er_hist
 
   ! energy coordinate for all the solvent species
@@ -62,6 +73,7 @@ module mod_er_mesh
   public  :: get_bin_info
   public  :: get_bin_self_center
   private :: build_species_mesh
+  private :: read_ecdinfo
   private :: search_bin
 
   contains
@@ -77,10 +89,12 @@ module mod_er_mesh
       real(8) :: ecdmin, ecfmns, ecdcen, eccore, ecdmax
       real(8) :: eclbin, ecfbin, ec0bin, finfac
       integer :: pecore
+      character(len=MaxChar) :: fecdinfo
       integer :: ierr
 
       namelist /hist_param/ ecdmin, ecfmns, ecdcen, eccore, ecdmax, &
-                            eclbin, ecfbin, ec0bin, finfac, pecore
+                            eclbin, ecfbin, ec0bin, finfac, pecore, &
+                            fecdinfo
 
 
       ecdmin = hist%ecdmin
@@ -93,6 +107,7 @@ module mod_er_mesh
       ec0bin = hist%ec0bin
       finfac = hist%finfac
       pecore = hist%pecore
+      fecdinfo = hist%fecdinfo
 
       rewind iunit
       read(iunit, hist_param, iostat = ierr)
@@ -114,6 +129,8 @@ module mod_er_mesh
       write(iw,'("ec0bin = ", es15.7)') ec0bin
       write(iw,'("finfac = ", es15.7)') finfac
       write(iw,'("pecore = ", i0)')     pecore
+      if (trim(fecdinfo) /= "") &
+        write(iw,'("fecdinfo = ", a)')  trim(fecdinfo)
 
       if (pecore == 1 .or. pecore < 0) then
         write(iw,'("Read_Ctrl_Hist> Error.")')
@@ -131,11 +148,16 @@ module mod_er_mesh
       hist%ec0bin = ec0bin
       hist%finfac = finfac
       hist%pecore = pecore
+      hist%fecdinfo = fecdinfo
 
     end subroutine read_ctrl_hist
 
 !-------------------------------------------------------------------------------
     subroutine setup_er_mesh(hist, nspecies, mesh)
+!-------------------------------------------------------------------------------
+!     mesh of each species (species 0: self energy of the solute);
+!     the parameters in &hist_param are used for all the species unless
+!     they are given in fecdinfo (EcdInfo format)
 !-------------------------------------------------------------------------------
       implicit none
 
@@ -143,17 +165,28 @@ module mod_er_mesh
       integer,         intent(in)  :: nspecies
       type(s_er_mesh), intent(out) :: mesh
 
-      real(8) :: coord_tmp(MeshSizeMax + 1)
-      integer :: ispec, nbin_one, nsoft_one, ibin
+      type(s_er_hist)      :: hist_spec
+      real(8), allocatable :: coord_tmp(:, :)      ! (MeshSizeMax+1, 0:nspecies)
+      integer              :: nbin_tmp(0:nspecies), nsoft_tmp(0:nspecies)
+      logical              :: is_listed(0:nspecies)
+      integer              :: ispec, ibin
 
 
-      ! the same parameters are used for all the species (as in ERmod)
-      !
-      call build_species_mesh(hist, coord_tmp, nbin_one, nsoft_one)
+      allocate(coord_tmp(MeshSizeMax + 1, 0:nspecies))
+
+      do ispec = 0, nspecies
+        hist_spec = hist
+        is_listed(ispec) = .false.
+        if (trim(hist%fecdinfo) /= "") &
+          call read_ecdinfo(hist%fecdinfo, ispec, hist_spec, is_listed(ispec))
+
+        call build_species_mesh(hist_spec, coord_tmp(:, ispec), &
+                                nbin_tmp(ispec), nsoft_tmp(ispec))
+      end do
 
       mesh%nspecies  = nspecies
-      mesh%nbin      = nbin_one * nspecies
-      mesh%nbin_self = nsoft_one
+      mesh%nbin      = sum(nbin_tmp(1:nspecies))
+      mesh%nbin_self = nsoft_tmp(0)
 
       allocate(mesh%nbin_spec  (nspecies))
       allocate(mesh%nsoft_spec (nspecies))
@@ -162,25 +195,128 @@ module mod_er_mesh
       allocate(mesh%coord_self (mesh%nbin_self))
 
       do ispec = 1, nspecies
-        mesh%nbin_spec  (ispec) = nbin_one
-        mesh%nsoft_spec (ispec) = nsoft_one
-        mesh%offset_spec(ispec) = nbin_one * (ispec - 1)
-        do ibin = 1, nbin_one
-          mesh%coord(mesh%offset_spec(ispec) + ibin) = coord_tmp(ibin)
+        mesh%nbin_spec  (ispec) = nbin_tmp(ispec)
+        mesh%nsoft_spec (ispec) = nsoft_tmp(ispec)
+        if (ispec == 1) then
+          mesh%offset_spec(ispec) = 0
+        else
+          mesh%offset_spec(ispec) = mesh%offset_spec(ispec - 1) &
+                                  + mesh%nbin_spec(ispec - 1)
+        end if
+        do ibin = 1, nbin_tmp(ispec)
+          mesh%coord(mesh%offset_spec(ispec) + ibin) = coord_tmp(ibin, ispec)
         end do
       end do
 
       ! guard for the representative value of the last bin
       mesh%coord(mesh%nbin + 1) = mesh%coord(mesh%nbin)
 
-      mesh%coord_self(1:nsoft_one) = coord_tmp(1:nsoft_one)
+      mesh%coord_self(1:mesh%nbin_self) = coord_tmp(1:mesh%nbin_self, 0)
 
       write(iw,*)
-      write(iw,'("Setup_ER_Mesh> Number of bins per species = ", i0)') nbin_one
-      write(iw,'("               Number of bins in soft region = ", i0)') nsoft_one
+      write(iw,'("Setup_ER_Mesh> species       bins  soft-region   parameters")')
+      do ispec = 0, nspecies
+        if (ispec == 0) then
+          write(iw,'(15x,"self",3x,i10,a13,3x,a)') nsoft_tmp(0), "-", &
+            trim(merge("fecdinfo  ", "hist_param", is_listed(0)))
+        else
+          write(iw,'(15x,i4,3x,i10,i13,3x,a)') ispec, nbin_tmp(ispec),  &
+            nsoft_tmp(ispec),                                          &
+            trim(merge("fecdinfo  ", "hist_param", is_listed(ispec)))
+        end if
+      end do
       write(iw,'("               Total number of bins = ", i0)') mesh%nbin
 
+      deallocate(coord_tmp)
+
     end subroutine setup_er_mesh
+
+!-------------------------------------------------------------------------------
+    subroutine read_ecdinfo(fecdinfo, ispec, hist, is_listed)
+!-------------------------------------------------------------------------------
+!     parameters of species ispec in the EcdInfo file (ecprread = 1 in
+!     ERmod); hist is overwritten if the species is listed
+!-------------------------------------------------------------------------------
+      implicit none
+
+      character(*),    intent(in)    :: fecdinfo
+      integer,         intent(in)    :: ispec
+      type(s_er_hist), intent(inout) :: hist
+      logical,         intent(out)   :: is_listed
+
+      character(len=MaxChar) :: line
+      real(8)                :: param(9)
+      integer                :: io, ierr, ispec_line, pecore
+      logical                :: is_exist
+
+
+      is_listed = .false.
+
+      inquire(file = trim(fecdinfo), exist = is_exist)
+      if (.not. is_exist) then
+        write(iw,'("Read_EcdInfo> Error.")')
+        write(iw,'(a," is not found.")') trim(fecdinfo)
+        stop
+      end if
+
+      call open_file(fecdinfo, io, stat = 'old')
+      read(io, '(a)', iostat = ierr) line               ! comment line
+
+      do while (.true.)
+        read(io, '(a)', iostat = ierr) line
+        if (ierr /= 0) exit
+        if (trim(line) == "") cycle
+
+        read(line, *, iostat = ierr) ispec_line
+        if (ierr /= 0) then
+          write(iw,'("Read_EcdInfo> Error.")')
+          write(iw,'("Invalid line in ",a,": ",a)') trim(fecdinfo), trim(line)
+          stop
+        end if
+        if (ispec_line /= ispec) cycle
+
+        if (ispec == SpeciesSelf) then
+          read(line, *, iostat = ierr) ispec_line, param(1:8)
+          pecore = 0                       ! no core region for self energy
+        else
+          read(line, *, iostat = ierr) ispec_line, param(1:9), pecore
+        end if
+        if (ierr /= 0) then
+          write(iw,'("Read_EcdInfo> Error.")')
+          write(iw,'("Too few values for species ",i0," in ",a, &
+                     &" (",i0," values are necessary).")') &
+            ispec, trim(fecdinfo), merge(8, 10, ispec == SpeciesSelf)
+          stop
+        end if
+
+        if (ispec /= SpeciesSelf) then
+          if (pecore <= 1) then
+            write(iw,'("Read_EcdInfo> Error.")')
+            write(iw,'("pecore of species ",i0," should be larger than 1.")') &
+              ispec
+            stop
+          end if
+          hist%ecdmax = param(9)
+        end if
+
+        hist%eclbin = param(1)
+        hist%ecfbin = param(2)
+        hist%ec0bin = param(3)
+        hist%finfac = param(4)
+        hist%ecdmin = param(5)
+        hist%ecfmns = param(6)
+        hist%ecdcen = param(7)
+        hist%eccore = param(8)
+        hist%pecore = pecore
+        if (hist%eccore < EccoreTiny) hist%pecore = 0
+
+        is_listed = .true.
+        exit
+      end do
+
+      close(io)
+
+    end subroutine read_ecdinfo
 
 !-------------------------------------------------------------------------------
     subroutine build_species_mesh(hist, coord, nbin, nsoft)
