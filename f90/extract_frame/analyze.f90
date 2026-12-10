@@ -245,7 +245,7 @@ module mod_analyze
       allocate(state%data(nstep))
 
       do istep = 1, cv%nstep
-        wrk(:) = cv%data(:, istep) 
+        wrk(1:ndim) = cv%data(1:ndim, istep)
         is_assigned = .false.
         do istate = 1, nstate
           if (is_assigned) then

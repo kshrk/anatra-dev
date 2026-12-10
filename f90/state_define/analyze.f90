@@ -73,8 +73,8 @@ module mod_analyze
       write(iw,'("Determine_Voronoi_State> Setup Voronoi")')
 
       call setup_voronoi(option%ndim, option%vr_ncell, option%vr_normvec, voronoi)
-      voronoi%cellpos(1:3, 1:voronoi%ncell) &
-        = option%vr_cellpos(1:3, 1:voronoi%ncell)
+      voronoi%cellpos(1:option%ndim, 1:voronoi%ncell) &
+        = option%vr_cellpos(1:option%ndim, 1:voronoi%ncell)
       write(iw,*)
       write(iw,'("Input minimum positions")')
       do ic = 1, voronoi%ncell
@@ -282,7 +282,11 @@ module mod_analyze
 
 
       do ifile = 1, nfile
-        write(fhead_out, '(a,".dat")') trim(output%fhead)
+        if (nfile > 1) then
+          write(fhead_out, '(a,i4.4,".dat")') trim(output%fhead), ifile
+        else
+          write(fhead_out, '(a,".dat")') trim(output%fhead)
+        end if
         open(UnitOUT, file=trim(fhead_out))
         do istep = 1, states(ifile)%nstep
           write(UnitOUT,'(2i10)') istep, states(ifile)%data(istep) 

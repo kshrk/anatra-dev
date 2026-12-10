@@ -89,7 +89,7 @@ module mod_ctrl
       real(8) :: vr_normvec(3)             = 1.0d0
       real(8) :: vr_cellpos(3*MaxNcell)    = 0.0d0
       real(8) :: vr_prog_range(3*MaxNcell) = 0.0d0
-      integer :: merge_ids(MaxNcell)       = 0 
+      integer :: merge_ids(MaxNcell)       = -1
       ! use_grids
       logical :: use_grids                 = .false.
       logical :: pbc                       = .false.

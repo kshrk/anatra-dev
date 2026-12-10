@@ -174,9 +174,9 @@ module mod_ctrl
 
       ! For backward compatibility
       !
-      if (abs(option%bound_range(1, i) - option%bound_range(2, i)) > 1.0d-5) then
+      if (any(abs(option%bound_range(1, :) - option%bound_range(2, :)) > 1.0d-5)) then
         option%react_range = option%bound_range
-      end if 
+      end if
 
       do i = 1, ndim
         option%state_def(1:2, i, 1) = option%react_range(1:2, i)

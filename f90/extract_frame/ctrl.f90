@@ -123,9 +123,10 @@ module mod_ctrl
 
       ! For backward compatibility
       !
-      if (abs(option%extract_range(1, i) - option%extract_range(2, i)) > 1.0d-5) then
-        option%react_range = option%extract_range
-      end if 
+      ! (react_range is the old name of extract_range)
+      if (all(abs(option%extract_range(1, :) - option%extract_range(2, :)) <= 1.0d-5)) then
+        option%extract_range = option%react_range
+      end if
 
       do i = 1, ndim
         option%state_def(1:2, i, 1) = option%extract_range(1:2, i)
