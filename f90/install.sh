@@ -220,6 +220,7 @@ list="center_of_mass          \
       bootstrap_prepper       \
       iepdyn                  \
       iepdyn_fe               \
+      mmvt                    \
       return_prob             \
       restricted_radial       \
       potential_of_mean_force \

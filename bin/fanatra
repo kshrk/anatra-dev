@@ -23,6 +23,7 @@ anas=("histogram"                \
       "rprate"                   \
       "iepdyn"                   \
       "iepdyn_fe"                \
+      "mmvt"                     \
       "erslv") 
 
 anas_abbrev=("hist"                \
@@ -38,6 +39,7 @@ anas_abbrev=("hist"                \
              "rprate"              \
 	     "iepdyn"              \
 	     "iepdyn_fe"           \
+	     "mmvt"                \
 	     "eslv")
 
 exes=("histogram.x"                 \
@@ -53,6 +55,7 @@ exes=("histogram.x"                 \
       "rprate.x"                    \
       "iepdyn.x"                    \
       "iepdyn_fe.x"                 \
+      "mmvt.x"                      \
       "erslv.x") 
 
 hlp=("histogram               (hist)      : Histogram Analysis"                         \
@@ -68,6 +71,7 @@ hlp=("histogram               (hist)      : Histogram Analysis"                 
      "rprate                  (rprate)    : Rate Constant Analysis based on RP theory"  \
      "iepdyn                  (iepdyn)    : Integral-Equation Formalism of Population Dynamics" \
      "iepdyn_fe               (iepdyn_fe) : Free-Energy Estimation based on Integral-Equation Formalism of Population Dynamics" \
+     "mmvt                    (mmvt)      : Markovian Milestoning with Voronoi Tessellation (soft-wall MMVT)" \
      "erslv                   (eslv)      : Solvation Free Energy by Energy Representation") 
 
 nanas=${#anas[@]}
