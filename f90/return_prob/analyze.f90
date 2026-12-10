@@ -234,7 +234,7 @@ module mod_analyze
                 else
 
                   end_judge = .false.
-                  do jstep = 1, istep
+                  do jstep = 1, istep - 1
                     kstep = istep - jstep
                     sid   = state%data(kstep, imol)
 
@@ -472,7 +472,7 @@ module mod_analyze
       beach%kd   = 0.0d0
       beach%kins = 0.0d0
 
-      beach%hist2 = 0.0d0
+      if (allocated(beach%hist2)) beach%hist2 = 0.0d0
 
 !$omp parallel private(itrial, isample, itraj, istep, is, js, nev, nuev, norm_tot, t, &
 !$omp                  nthreads, thread_id, nwork, progress, ifinish),   &

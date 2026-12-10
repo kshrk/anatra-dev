@@ -57,7 +57,7 @@ subroutine show_usage
 
   if (trim(f_ctrl) == "-h") then
     write(iw,'("&input_param")')
-    write(iw,'(" flist = ""cvlist""   ! File that contains List of CV")')
+    write(iw,'(" flist_cv = ""cvlist"" ! File that contains List of CV")')
     write(iw,'(" fdx   = ""input.dx"" ! used if use_grids = .true.")')
     write(iw,'("/")')
 
