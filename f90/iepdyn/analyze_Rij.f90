@@ -370,8 +370,7 @@ module mod_analyze_rij
       integer :: is, js, id, istep
 
 
-      if (.not. option%output_Rij)   return
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !
@@ -441,7 +440,6 @@ module mod_analyze_rij
       real(8) :: val
 
 
-      if (.not. option%output_Rij) return
 
       ! Setup
       !

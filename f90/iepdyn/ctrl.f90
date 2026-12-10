@@ -29,6 +29,15 @@ module mod_ctrl
                                                           'DECREASE'/)
 
 
+  ! output_level
+  !   0 : results only (.steady, .int, .pj, ...)
+  !   1 : + functions involved in the IEs (.Kijk, .Rij, .Mij, .P0)
+  !   2 : + diagnostics of K in the log
+  !
+  integer,      parameter, public :: OutputResult   = 0
+  integer,      parameter, public :: OutputIEFunc   = 1
+  integer,      parameter, public :: OutputDiagnose = 2
+
   integer,      parameter, public :: InitTypeP = 1 
   integer,      parameter, public :: InitTypeQ = 2
   character(*), parameter, public :: InitTypes(2) = (/'P', &
@@ -37,7 +46,6 @@ module mod_ctrl
   ! structures
   !
   type :: s_option
-    logical :: use_perturbed_traj      = .false.
     logical :: use_reflection_state    = .false.
     logical :: use_product_state       = .false.
     logical :: use_dissociate_state    = .false.
@@ -47,13 +55,9 @@ module mod_ctrl
     logical :: use_smoothing           = .false.
     logical :: unperturbed_neighbor    = .false.
     logical :: output_histogram        = .false.
-    logical :: output_KRtcf            = .true.
-    logical :: output_Rij              = .true.
-    logical :: output_Kijk             = .true.
     logical :: extrapolate             = .false.
     logical :: calc_Pint               = .false.
     logical :: calc_Steady             = .false.
-    logical :: check_Kijk              = .false.
     logical :: check_cumulative        = .false.
     logical :: update_weight           = .true.
 
@@ -62,6 +66,7 @@ module mod_ctrl
     integer :: cumdirec             = CumDirecIncrease
     integer :: weight_type          = 0 ! 0: only w, 1: w and s (Temporary)
     integer :: init_type            = InitTypeP
+    integer :: output_level         = OutputIEFunc
 
     integer :: nmol                               = NotSpecified 
     integer :: ndim                               = NotSpecified 
@@ -83,7 +88,7 @@ module mod_ctrl
 
     ! for free-energy calculation 
     !
-    real(8)              :: temperature  = 298.0d0
+    real(8)              :: temperature  = 300.0d0
 
     ! for time scale definition
     !
@@ -182,7 +187,6 @@ module mod_ctrl
       integer,          intent(in)  :: io
       type(s_option),   intent(out) :: option
 
-      logical :: use_perturbed_traj      = .false.
       logical :: use_reflection_state    = .false.
       logical :: use_product_state       = .false.
       logical :: use_dissociate_state    = .false.
@@ -192,13 +196,9 @@ module mod_ctrl
       logical :: use_smoothing           = .false.
       logical :: unperturbed_neighbor    = .false.
       logical :: output_histogram        = .false.
-      logical :: output_KRtcf            = .true.
       logical :: extrapolate             = .false.
-      logical :: output_Rij              = .true.
-      logical :: output_Kijk             = .true.
       logical :: calc_Pint               = .false.
       logical :: calc_Steady             = .false.
-      logical :: check_Kijk              = .false.
       logical :: check_cumulative        = .false.
       logical :: update_weight           = .true.
 
@@ -207,6 +207,7 @@ module mod_ctrl
       character(len=MaxChar) :: cumdirec         = 'INCREASE'
       character(len=MaxChar) :: init_type        = 'P'
       integer                :: weight_type      = 0
+      integer                :: output_level     = OutputIEFunc
       
       integer :: nmol                               = NotSpecified
       integer :: ndim                               = NotSpecified
@@ -241,7 +242,6 @@ module mod_ctrl
 
 
       namelist /option_param/       &
-        use_perturbed_traj,         &
         use_reflection_state,       &
         use_product_state,          &
         use_dissociate_state,       &
@@ -251,11 +251,8 @@ module mod_ctrl
         use_smoothing,              &
         unperturbed_neighbor,       &
         output_histogram,           &
-        output_KRtcf,               &
-        output_Kijk,                &
-        output_Rij,                 &
+        output_level,               &
         extrapolate,                &
-        check_Kijk,                 &
         check_cumulative,           &
         update_weight,              &
         calc_Pint,                  &
@@ -294,7 +291,6 @@ module mod_ctrl
       write(iw,'(">> Option section parameters")')
       write(iw,'("input_type           = ", a)')     trim(input_type)
 
-      write(iw,'("use_perturbed_traj   = ", a)')   get_tof(use_perturbed_traj)
       write(iw,'("use_reflection_state = ", a)')   get_tof(use_reflection_state)
       write(iw,'("use_product_state    = ", a)')   get_tof(use_product_state)
       write(iw,'("use_dissociate_state = ", a)')   get_tof(use_dissociate_state)
@@ -304,10 +300,7 @@ module mod_ctrl
       write(iw,'("update_weight        = ", a)')   get_tof(update_weight)
       write(iw,'("use_smoothing        = ", a)')   get_tof(use_smoothing)
       write(iw,'("output_histogram     = ", a)')   get_tof(output_histogram)
-      write(iw,'("output_KRtcf         = ", a)')   get_tof(output_KRtcf)
-      write(iw,'("output_Kijk          = ", a)')   get_tof(output_Kijk)
-      write(iw,'("output_Rij           = ", a)')   get_tof(output_Rij)
-      write(iw,'("check_Kijk           = ", a)')   get_tof(check_Kijk)
+      write(iw,'("output_level         = ", i0)')  output_level
       write(iw,'("calc_Pint            = ", a)')   get_tof(calc_Pint)
       write(iw,'("calc_Steady          = ", a)')   get_tof(calc_Steady)
 
@@ -376,7 +369,6 @@ module mod_ctrl
       option%errex_type      = get_opt_or_stop('errex_type',      errex_type,      ErrexTypes)
       option%cumdirec        = get_opt_or_stop('cumdirec',        cumdirec,        CumDirecTypes)
 
-      option%use_perturbed_traj      = use_perturbed_traj
       option%use_reflection_state    = use_reflection_state
       option%use_product_state       = use_product_state
       option%use_dissociate_state    = use_dissociate_state
@@ -386,11 +378,8 @@ module mod_ctrl
       option%use_smoothing           = use_smoothing
       option%unperturbed_neighbor    = unperturbed_neighbor
       option%output_histogram        = output_histogram
-      option%output_KRtcf            = output_KRtcf
-      option%output_Kijk             = output_Kijk
-      option%output_Rij              = output_Rij
+      option%output_level            = output_level
       option%extrapolate             = extrapolate
-      option%check_Kijk              = check_Kijk
       option%check_cumulative        = check_cumulative
       option%update_weight           = update_weight
       option%calc_Pint               = calc_Pint
@@ -506,10 +495,9 @@ module mod_ctrl
         stop
       end if
 
-      if (use_perturbed_traj .and. nmol > 1) then
+      if (output_level < OutputResult .or. output_level > OutputDiagnose) then
         write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nmol should be 1 &
-                   &if use_perturbed_traj = .true.")')
+        write(iw,'("output_level should be 0, 1, or 2.")')
         stop
       end if
 

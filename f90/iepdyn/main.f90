@@ -71,6 +71,7 @@ subroutine show_usage
     write(iw,'(" ! HISTOGRAM-formatted is restart file created with this program when output_histgram = .true.")')
     write(iw,*)
     write(iw,'(" output_histogram       =  .false.       ! create restart files (krhist for Kijk and Rij)")')
+    write(iw,'(" output_level           =  1             ! 0: results, 1: + Kijk, Rij, Mij, P0, 2: + diagnostics")')
     write(iw,'(" use_dissociate_state   =  .false.       ! define dissociate state or not")')
     write(iw,'(" use_reflection_state   =  .false.       ! define reflection state or not")')
     write(iw,'(" use_product_state      =  .false.       ! define product (absorbing) state or not")')

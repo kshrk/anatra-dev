@@ -130,7 +130,7 @@ module mod_analyze_mij
       integer :: is1, is2, ib, id, istep
 
 
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !

@@ -97,6 +97,11 @@ module mod_analyze_kernel
       ic%use_for_Rij     = 0
 
       if (trim(input%f_unperturbed_id) /= '') then
+        if (option%nmol > 1 .and. option%input_type == InputTypeTimeSeries) then
+          write(iw,'("Setup_Perturb> Error.")')
+          write(iw,'("f_unperturbed_id can not be used for time series with nmol > 1")')
+          stop
+        end if
         call open_file(input%f_unperturbed_id, io, stat = 'old')
         do ifile = 1, ic%nkhist
           read(io,*) ic%unperturbed_ids(ifile), ic%use_for_Rij(ifile) 
@@ -229,9 +234,11 @@ module mod_analyze_kernel
               iseg = iseg + 1
               call get_state(option, cv, state)
        
+              ! Unperturbed-state info (if f_unperturbed_id is given)
+              !
               state%unperturbed_id = UseForAnyState 
               state%use_for_Rij    = -1
-              if (option%use_perturbed_traj) then
+              if (ic%unperturbed_ids(ifile) > 0) then
                 state%unperturbed_id = ic%unperturbed_ids(ifile)
                 state%use_for_Rij    = ic%use_for_Rij(ifile)
               end if
@@ -645,7 +652,7 @@ module mod_analyze_kernel
 
       ! Report sum_{exits} int K for each influx boundary
       !
-      if (option%check_Kijk) then
+      if (option%output_level >= OutputDiagnose) then
         write(iw,'("Calc_Weighted_Kernels> sum of int K over exits")')
         write(iw,'("  state  <- from   :  sum")')
         do jb = -nboundary, nboundary

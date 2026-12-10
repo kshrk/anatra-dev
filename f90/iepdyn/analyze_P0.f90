@@ -90,7 +90,7 @@ module mod_analyze_p0
       integer :: is, id, istep
 
 
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !
