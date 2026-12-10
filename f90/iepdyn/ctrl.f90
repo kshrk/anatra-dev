@@ -38,7 +38,6 @@ module mod_ctrl
   !
   type :: s_option
     logical :: use_perturbed_traj      = .false.
-    logical :: use_traj_for_Rij        = .false.
     logical :: use_reflection_state    = .false.
     logical :: use_product_state       = .false.
     logical :: use_dissociate_state    = .false.
@@ -72,9 +71,7 @@ module mod_ctrl
     integer :: dissociate_state_ids   (MaxStates) = NotSpecified
     integer :: initial_state_ids      (MaxStates) = NotSpecified
     integer :: err_exception_state_ids(MaxStates) = NotSpecified
-    integer :: neglect_unperturbed_ids(MaxStates) = NotSpecified
     integer :: alias_state_ids        (MaxStates) = NotSpecified
-    integer :: unperturbed_id                     = NotSpecified
     integer :: ncum                               = 10
     integer :: smooth_order                       = 5
     integer :: niter_for_weight                   = 10
@@ -83,8 +80,6 @@ module mod_ctrl
 
     ! File names 
     !
-    character(len=MaxChar) :: f_unperturbed_id = ''
-    character(len=MaxChar) :: f_cQij           = ''
 
     ! for free-energy calculation 
     !
@@ -109,7 +104,6 @@ module mod_ctrl
     integer              :: ndissoc      = 0
     integer              :: ninitial     = 0
     integer              :: nselect      = 0
-    integer              :: nnegper      = 0
     integer              :: nalias       = 0
 
     real(8)              :: dt_out
@@ -119,14 +113,12 @@ module mod_ctrl
     integer              :: nt_extend    = 0
     integer              :: nt_tcfout    = 0
 
-    logical              :: is_funp_specified = .false.
 
     logical, allocatable :: is_initial  (:)
     logical, allocatable :: is_product  (:)
     logical, allocatable :: is_reflect  (:)
     logical, allocatable :: is_dissoc   (:)
     logical, allocatable :: is_errex    (:)
-    logical, allocatable :: is_negper   (:) 
     real(8), allocatable :: state_def   (:, :, :)
     real(8), allocatable :: state_weight(:)
     real(8), allocatable :: state_weight_unnorm(:)
@@ -191,7 +183,6 @@ module mod_ctrl
       type(s_option),   intent(out) :: option
 
       logical :: use_perturbed_traj      = .false.
-      logical :: use_traj_for_Rij        = .false.
       logical :: use_reflection_state    = .false.
       logical :: use_product_state       = .false.
       logical :: use_dissociate_state    = .false.
@@ -215,8 +206,6 @@ module mod_ctrl
       character(len=MaxChar) :: errex_type       = 'EXCLUDE'
       character(len=MaxChar) :: cumdirec         = 'INCREASE'
       character(len=MaxChar) :: init_type        = 'P'
-      character(len=MaxChar) :: f_unperturbed_id = ''
-      character(len=MaxChar) :: f_cQij           = ''
       integer                :: weight_type      = 0
       
       integer :: nmol                               = NotSpecified
@@ -227,9 +216,7 @@ module mod_ctrl
       integer :: dissociate_state_ids   (MaxStates) = NotSpecified
       integer :: initial_state_ids      (MaxStates) = NotSpecified
       integer :: err_exception_state_ids(MaxStates) = NotSpecified
-      integer :: neglect_unperturbed_ids(MaxStates) = NotSpecified
       integer :: alias_state_ids        (MaxStates) = NotSpecified
-      integer :: unperturbed_id                     = NotSpecified
       integer :: nkmax                              = 0    ! obsolete (ignored)
       integer :: ncum                               = 10
       integer :: smooth_order                       = 5
@@ -246,7 +233,7 @@ module mod_ctrl
       ! Local
       !
       integer :: nreflect = 0, nproduct = 0, ndissoc = 0, ninitial = 0
-      integer :: nerrex   = 0, nnegper  = 0, nalias  = 0
+      integer :: nerrex   = 0, nalias  = 0
 
       ! Dummy
       !
@@ -255,7 +242,6 @@ module mod_ctrl
 
       namelist /option_param/       &
         use_perturbed_traj,         &
-        use_traj_for_Rij,           &
         use_reflection_state,       &
         use_product_state,          &
         use_dissociate_state,       &
@@ -279,8 +265,6 @@ module mod_ctrl
         cumdirec,                   &
         init_type,                  &
         weight_type,                &
-        f_unperturbed_id,           &
-        f_cQij,                     &
         nmol,                       &
         ndim,                       &
         nstate,                     &
@@ -289,9 +273,7 @@ module mod_ctrl
         dissociate_state_ids,       &
         initial_state_ids,          &
         err_exception_state_ids,    &
-        neglect_unperturbed_ids,    &
         alias_state_ids,            &
-        unperturbed_id,             &
         nkmax,                      &
         ncum,                       &
         smooth_order,               &
@@ -328,8 +310,6 @@ module mod_ctrl
       write(iw,'("check_Kijk           = ", a)')   get_tof(check_Kijk)
       write(iw,'("calc_Pint            = ", a)')   get_tof(calc_Pint)
       write(iw,'("calc_Steady          = ", a)')   get_tof(calc_Steady)
-      write(iw,'("f_unperturbed_id     = ", a)')   trim(f_unperturbed_id)
-      write(iw,'("f_cQij               = ", a)')   trim(f_cQij)
 
       write(iw,'("extrapolate          = ", a)')      get_tof(extrapolate)
       write(iw,'("nmol                 = ", i0)')     nmol
@@ -355,11 +335,6 @@ module mod_ctrl
         stop
       end if
 
-      option%is_funp_specified = .false.
-      if (trim(f_unperturbed_id) /= '') then
-        option%is_funp_specified = .true.
-      end if
-
       ! Alias states
       !
       nalias = 0
@@ -381,8 +356,6 @@ module mod_ctrl
                        use_dissociate_state, nstate + nalias, option%is_dissoc,    ndissoc)
       call ids_to_mask('initial_state_ids',       initial_state_ids,       &
                        .true.,               nstate + nalias, option%is_initial,   ninitial)
-      call ids_to_mask('neglect_unperturbed_ids', neglect_unperturbed_ids, &
-                       .true.,               nstate + nalias, option%is_negper,    nnegper)
 
       ! Keywords -> integer ids
       !
@@ -392,7 +365,6 @@ module mod_ctrl
       option%cumdirec        = get_opt_or_stop('cumdirec',        cumdirec,        CumDirecTypes)
 
       option%use_perturbed_traj      = use_perturbed_traj
-      option%use_traj_for_Rij        = use_traj_for_Rij  ! works if unperturbed_id is specified
       option%use_reflection_state    = use_reflection_state
       option%use_product_state       = use_product_state
       option%use_dissociate_state    = use_dissociate_state
@@ -413,8 +385,6 @@ module mod_ctrl
       option%calc_Steady             = calc_Steady
       option%weight_type             = weight_type
 
-      option%f_unperturbed_id        = f_unperturbed_id
-      option%f_cQij                  = f_cQij
 
       option%nmol                    = nmol
       option%ndim                    = ndim
@@ -432,14 +402,11 @@ module mod_ctrl
       option%ninitial                = ninitial
       option%initial_state_ids       = initial_state_ids
 
-      option%nnegper                 = nnegper
-      option%neglect_unperturbed_ids = neglect_unperturbed_ids
 
       option%nalias                  = nalias
       option%alias_state_ids         = alias_state_ids
 
 
-      option%unperturbed_id          = unperturbed_id
       option%ncum                    = ncum
       option%smooth_order            = smooth_order
       option%niter_for_weight        = niter_for_weight
@@ -771,7 +738,8 @@ module mod_ctrl
       do i = 1, input%ncv
         write(iw,'("fcv", 3x, i0, 3x, " = ", a)') i, trim(input%fcv(i)) 
       end do
-
+      write(iw,'("f_unperturbed_id = ", a)') trim(input%f_unperturbed_id)
+      write(iw,'("f_cQij           = ", a)') trim(input%f_cQij)
 
     end subroutine show_input
 !-----------------------------------------------------------------------

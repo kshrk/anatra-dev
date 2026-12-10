@@ -53,6 +53,9 @@ module mod_input
     character(len=MaxChar) :: fanaparm, fanaparm2
     character(len=MaxChar) :: fprmtop,  fprmtop2
 
+    character(len=MaxChar) :: f_unperturbed_id  ! IEPDYN: unperturbed-state id of each file
+    character(len=MaxChar) :: f_cQij            ! IEPDYN: constant Qij
+
   end type s_input
 
   ! subroutines
@@ -105,6 +108,9 @@ module mod_input
       character(len=MaxChar) :: fprmtop            = ''
       character(len=MaxChar) :: fprmtop2           = ''
 
+      character(len=MaxChar) :: f_unperturbed_id   = ''
+      character(len=MaxChar) :: f_cQij             = ''
+
       integer :: irank
 
       ! I/O
@@ -132,7 +138,9 @@ module mod_input
         fanaparm,             &
         fanaparm2,            &
         fprmtop,              &
-        fprmtop2
+        fprmtop2,             &
+        f_unperturbed_id,     &
+        f_cQij
 
 
       if (present(myrank)) then
@@ -170,6 +178,8 @@ module mod_input
       fanaparm2    = ''
       fprmtop      = ''
       fprmtop2     = ''
+      f_unperturbed_id = ''
+      f_cQij           = ''
 
       ! Read INPUT_PARAM namelist
       !
@@ -219,6 +229,9 @@ module mod_input
 
       input%fanaparm     = fanaparm
       input%fanaparm2    = fanaparm2
+
+      input%f_unperturbed_id = f_unperturbed_id
+      input%f_cQij           = f_cQij
 
     end subroutine read_ctrl_input
 !-----------------------------------------------------------------------

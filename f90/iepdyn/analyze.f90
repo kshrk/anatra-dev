@@ -120,7 +120,7 @@ module mod_analyze
       ! Setup boundary conditions and constant Qij
       !
       call setup_boundary_cond(option, b, f)
-      call setup_constant_Qij (option, b)
+      call setup_constant_Qij (input, option, b)
 
       ! Evaluate steady-state or time-integrated properties
       ! (calc_Steady has priority if both are specified)
@@ -326,10 +326,11 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine setup_constant_Qij(option, b) 
+    subroutine setup_constant_Qij(input, option, b) 
 !-----------------------------------------------------------------------
       implicit none
-      
+
+      type(s_input),    intent(in)    :: input
       type(s_option),   intent(in)    :: option 
       type(s_boundary), intent(inout) :: b
 
@@ -368,7 +369,12 @@ module mod_analyze
 
       ! Read
       !
-      call open_file(option%f_cQij, io)
+      if (trim(input%f_cQij) == '') then
+        write(iw,'("Setup_Constant_Qij> Error.")')
+        write(iw,'("f_cQij should be specified in input_param if use_constant_Qij = .true.")')
+        stop
+      end if
+      call open_file(input%f_cQij, io)
 
       do while (.true.)
         read(io, '(a)', end = 100) line
@@ -450,7 +456,7 @@ module mod_analyze
 
         ! Set Start and End trajectories 
         !
-        call set_cumulative_range(opt, ic, iblock)
+        call set_cumulative_block(opt, ic, iblock)
 
         ! Calculate Kernels from the files in this block
         !
@@ -607,10 +613,15 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine set_cumulative_range(option, ic, iblock)
+    subroutine set_cumulative_block(option, ic, iblock)
 !-----------------------------------------------------------------------
 !
-!  Set the range [ista, iend] of files used in block iblock
+!  Select files used in block iblock (ic%use_file).
+!  For each unperturbed state with n files (block size n / ncum),
+!    INCREASE : files    1 ... iblock * size
+!    DECREASE : files (iblock - 1) * size + 1 ... n
+!  Files of states in is_errex and files without unperturbed-state id
+!  are always used.
 !
 !-----------------------------------------------------------------------
       implicit none
@@ -625,34 +636,46 @@ module mod_analyze
 
       ! Dummy
       !
-      integer :: is
+      integer :: is, ifile
+
+      ! Arrays
+      !
+      integer :: ista(option%nstate), iend(option%nstate)
 
 
       write(iw,'("  File block")')
       do is = 1, option%nstate
 
-        n = ic%nfile_each_state(is)
-
+        n          = ic%nfile_each_state(is)
         block_size = n / option%ncum
-        if (option%cumdirec == CumDirecIncrease) then
-          ic%ista(is) = 1
-          ic%iend(is) = block_size * iblock
-        else
-          ic%ista(is) = block_size * (iblock - 1) + 1
-          ic%iend(is) = n
-        end if
 
         if (option%is_errex(is)) then
-          ic%ista(is) = 1
-          ic%iend(is) = ic%nfile_each_state(is)
+          ista(is) = 1
+          iend(is) = n
+        else if (option%cumdirec == CumDirecIncrease) then
+          ista(is) = 1
+          iend(is) = block_size * iblock
+        else
+          ista(is) = block_size * (iblock - 1) + 1
+          iend(is) = n
         end if
 
-        write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
+        write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ista(is), iend(is) 
 
       end do
       write(iw,*)
 
-    end subroutine set_cumulative_range
+      do ifile = 1, ic%nfile
+        is = ic%unperturbed_ids(ifile)
+        if (is <= 0) then
+          ic%use_file(ifile) = .true.
+        else
+          ic%use_file(ifile) = ic%rank_in_state(ifile) >= ista(is) .and. &
+                               ic%rank_in_state(ifile) <= iend(is)
+        end if
+      end do
+
+    end subroutine set_cumulative_block
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------

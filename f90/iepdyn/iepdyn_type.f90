@@ -7,7 +7,6 @@ module mod_iepdyn_type
   ! Constants
   !
   integer, parameter :: UseForAnyState    = -1
-  integer, parameter :: UseForInsideState = -2 
 
   ! Structures
   !
@@ -72,16 +71,20 @@ module mod_iepdyn_type
     real(8), allocatable :: Qint(:)
   end type s_pintprop
 
+  ! Input files
+  !
   type :: s_inpcond
     integer                             :: nfile
     integer                             :: nkhist
     integer                             :: nrhist
     character(len=MaxChar), allocatable :: histfiles(:) 
-    integer,                allocatable :: unperturbed_ids(:)
-    integer,                allocatable :: use_for_Rij(:)
-    integer,                allocatable :: nfile_each_state(:)
-    integer,                allocatable :: ista(:)
-    integer,                allocatable :: iend(:)
+    integer,                allocatable :: unperturbed_ids(:)  ! (nfile) 0: not given
+    integer,                allocatable :: use_for_Rij(:)      ! (nfile)
+    integer,                allocatable :: rank_in_state(:)    ! (nfile) order among files
+                                                               !   of the same unperturbed state
+    integer,                allocatable :: nfile_each_state(:) ! (nstate)
+    logical,                allocatable :: use_file(:)         ! (nfile) used in the analysis
+                                                               !   (set by cumulative analysis)
   end type s_inpcond
 
   integer, parameter, private :: FwrkInitialColumns = 64

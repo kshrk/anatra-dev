@@ -67,73 +67,16 @@ module mod_analyze_kernel
 !-----------------------------------------------------------------------
     subroutine setup_perturb(input, option, ic) 
 !-----------------------------------------------------------------------
+!
+!  Unperturbed-state id of each file (f_unperturbed_id in input_param)
+!  and the bookkeeping for selecting files (ic%use_file)
+!
+!-----------------------------------------------------------------------
       implicit none
 
       type(s_input),   intent(in)    :: input      
       type(s_option),  intent(in)    :: option
       type(s_inpcond), intent(inout) :: ic 
-
-      ! Local
-      !
-      integer :: nstate, nfile 
-
-      ! Dummy
-      !
-      integer :: is, ifile 
-
-
-      ! Setup
-      !
-      nfile  = input%ncv
-      nstate = option%nstate 
-
-      ! Get unperturbed state id for each file
-      !
-      allocate(ic%unperturbed_ids(nfile), ic%use_for_Rij(nfile))
-
-      if (option%unperturbed_id /= NotSpecified) then
-        ic%unperturbed_ids(:) = option%unperturbed_id
-        if (option%use_traj_for_Rij) then
-          ic%use_for_Rij(:) = + 1
-        end if
-      else
-        call read_f_unperturbed_id(option, nfile, ic%unperturbed_ids, ic%use_for_Rij)
-        do ifile = 1, nfile
-          write(iw,'(3i10)') ifile, ic%unperturbed_ids(ifile), ic%use_for_Rij(ifile)
-        end do
-      end if
-      
-      ! Get # of files for each unperturbed state
-      !
-      allocate(ic%nfile_each_state(nstate))
-      allocate(ic%ista(nstate), ic%iend(nstate))
-
-      ic%nfile_each_state = 0
-      do ifile = 1, nfile
-        is                      = ic%unperturbed_ids(ifile)
-        if (is <= 0) cycle
-        ic%nfile_each_state(is) = ic%nfile_each_state(is) + 1
-      end do
-
-      ! Initial setting (will not be changed if check_cumulative = .false.)
-      !
-      do is = 1, nstate
-        ic%ista(is) = 1
-        ic%iend(is) = ic%nfile_each_state(is)
-      end do
-!
-    end subroutine setup_perturb 
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine read_f_unperturbed_id(option, nfile, unperturbed_ids, use_for_Rij)
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_option), intent(in)    :: option
-      integer,        intent(in)    :: nfile 
-      integer,        intent(inout) :: unperturbed_ids(nfile)
-      integer,        intent(inout) :: use_for_Rij(nfile) 
 
       ! I/O
       !
@@ -141,26 +84,46 @@ module mod_analyze_kernel
 
       ! Dummy
       !
-      integer :: ifile
+      integer :: is, ifile 
 
 
-      ! Initialize 
+      allocate(ic%unperturbed_ids(ic%nfile), ic%use_for_Rij(ic%nfile))
+      allocate(ic%rank_in_state(ic%nfile), ic%use_file(ic%nfile))
+      allocate(ic%nfile_each_state(option%nstate))
+
+      ! Read unperturbed-state ids of the K-histogram (or CV) files
       !
-      unperturbed_ids = 0
-      use_for_Rij     = 0
+      ic%unperturbed_ids = 0
+      ic%use_for_Rij     = 0
 
-      ! Read
-      !
-      if (.not. option%is_funp_specified) return
+      if (trim(input%f_unperturbed_id) /= '') then
+        call open_file(input%f_unperturbed_id, io, stat = 'old')
+        do ifile = 1, ic%nkhist
+          read(io,*) ic%unperturbed_ids(ifile), ic%use_for_Rij(ifile) 
+        end do
+        close(io)
+      end if
 
-      call open_file(option%f_unperturbed_id, io, stat = 'old')
-      do ifile = 1, nfile
-        read(io,*) unperturbed_ids(ifile), use_for_Rij(ifile) 
+      do ifile = 1, ic%nfile
+        write(iw,'(3i10)') ifile, ic%unperturbed_ids(ifile), ic%use_for_Rij(ifile)
       end do
-      close(io)
-      
-!
-    end subroutine read_f_unperturbed_id 
+
+      ! Order of each file among the files of the same unperturbed state
+      !
+      ic%nfile_each_state = 0
+      ic%rank_in_state    = 0
+      do ifile = 1, ic%nfile
+        is = ic%unperturbed_ids(ifile)
+        if (is <= 0) cycle
+        ic%nfile_each_state(is) = ic%nfile_each_state(is) + 1
+        ic%rank_in_state(ifile) = ic%nfile_each_state(is)
+      end do
+
+      ! All files are used (changed only in the cumulative analysis)
+      !
+      ic%use_file = .true.
+
+    end subroutine setup_perturb 
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
@@ -201,7 +164,6 @@ module mod_analyze_kernel
 
       ! Arrays
       !
-      integer, allocatable :: ncount_traj(:)
 
       ! Setup
       ! 
@@ -231,20 +193,12 @@ module mod_analyze_kernel
       call clear_fwrk_K(fwrk)
       fwrk%h = 0.0d0
 
-      if (.not. allocated(ncount_traj)) then
-        allocate(ncount_traj(nstate))
-      end if
-      ncount_traj = 0
 
       if (option%input_type == InputTypeTIMESERIES) then
 
         do ifile = 1, nfile
 
-          ! For cumulative analysis
-          !    
-          if (option%is_funp_specified) then
-            if (is_out_of_block(option, ic, ifile, ncount_traj)) cycle
-          end if
+          if (.not. ic%use_file(ifile)) cycle
 
           if (vb) then
             write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(input%fcv(ifile))
@@ -280,10 +234,6 @@ module mod_analyze_kernel
               if (option%use_perturbed_traj) then
                 state%unperturbed_id = ic%unperturbed_ids(ifile)
                 state%use_for_Rij    = ic%use_for_Rij(ifile)
-
-                if (option%is_negper(state%unperturbed_id)) then
-                  state%unperturbed_id = UseForInsideState 
-                end if
               end if
        
               ! Update Connectivity
@@ -320,11 +270,7 @@ module mod_analyze_kernel
 
         do ifile = 1, nfile
 
-          ! For cumulative analysis (applied to K-histogram files)
-          !    
-          if (ifile <= ic%nkhist .and. option%is_funp_specified) then
-            if (is_out_of_block(option, ic, ifile, ncount_traj)) cycle
-          end if
+          if (.not. ic%use_file(ifile)) cycle
 
           if (vb) then
             write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(ic%histfiles(ifile))
@@ -464,11 +410,10 @@ module mod_analyze_kernel
 
       ! Dummy
       !
-      integer :: ifile, id, ierr, istate
+      integer :: ifile, ierr, istate
 
       ! Arrays
       !
-      integer,      allocatable :: ncount_traj(:)
       logical,      allocatable :: ise(:)
 
 
@@ -503,8 +448,6 @@ module mod_analyze_kernel
       fwrk%h         = 0.0d0
       fwrk%nstep_tot = 0
 
-      allocate(ncount_traj(nstate))
-      ncount_traj = 0
 
       do istate = 1, nstate
 
@@ -521,12 +464,8 @@ module mod_analyze_kernel
 
         do ifile = 1, ic%nkhist 
 
-          id = ic%unperturbed_ids(ifile)
-          if (istate /= id) cycle
-
-          ! For cumulative analysis
-          !    
-          if (is_out_of_block(option, ic, ifile, ncount_traj)) cycle
+          if (ic%unperturbed_ids(ifile) /= istate) cycle
+          if (.not. ic%use_file(ifile))            cycle
 
           call open_file(ic%histfiles(ifile), io, stat = 'old')
 
@@ -560,7 +499,7 @@ module mod_analyze_kernel
 
       end do
 
-      deallocate(ise, ncount_traj)
+      deallocate(ise)
 
     end subroutine calc_biased_kernels
 !-----------------------------------------------------------------------
@@ -773,44 +712,6 @@ module mod_analyze_kernel
       end do
 
     end subroutine calc_patch_kernels
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    function is_out_of_block(option, ic, ifile, ncount_traj)
-!-----------------------------------------------------------------------
-!
-!  Cumulative analysis (check_cumulative = .true.):
-!  count file ifile for its unperturbed state and return .true. if it
-!  is outside the current block [ic%ista, ic%iend].
-!
-!-----------------------------------------------------------------------
-      implicit none
-
-      logical                        :: is_out_of_block
-      type(s_option),  intent(in)    :: option
-      type(s_inpcond), intent(in)    :: ic
-      integer,         intent(in)    :: ifile
-      integer,         intent(inout) :: ncount_traj(:)
-
-      ! Local
-      !
-      integer :: id, ipos
-
-
-      is_out_of_block = .false.
-      if (.not. option%check_cumulative) return
-
-      id = ic%unperturbed_ids(ifile)
-      if (id <= 0) return
-
-      ncount_traj(id) = ncount_traj(id) + 1
-      if (option%is_errex(id)) return
-
-      ipos = ncount_traj(id)
-
-      is_out_of_block = ipos < ic%ista(id) .or. ipos > ic%iend(id)
-
-    end function is_out_of_block
 !-----------------------------------------------------------------------
 
 end module mod_analyze_kernel
