@@ -257,13 +257,13 @@ module mod_analyze_rij
         state_sum = 0.0d0
         do is = 1, nstate
           if (is /= js) then
-            state_sum = state_sum + sum(f%R(:, is, js)) 
+            state_sum = state_sum + time_integral(f%R(:, is, js), dt)
           end if
         end do
 
         do is = 1, nstate
-          if (is /= js .and. weight > 1.0d-10 .and. state_sum > 1.0d-10) then
-            f%R(:, is, js) = weight * f%R(:, is, js) / (state_sum * dt) 
+          if (is /= js .and. weight > 1.0d-10 .and. state_sum > 1.0d-10 * dt) then
+            f%R(:, is, js) = weight * f%R(:, is, js) / state_sum
           end if
         end do
       end do 
@@ -287,8 +287,7 @@ module mod_analyze_rij
 
       ! Dummy
       !
-      integer :: istep, is, js
-      real(8) :: prev, now 
+      integer :: is, js
 
 
       ! Setup
@@ -302,12 +301,7 @@ module mod_analyze_rij
       do js = 1, nstate
         do is = 1, nstate
           if (is /= js) then
-            prev = 0.0d0
-            do istep = 0, nt_range - 1
-              now                       = prev + f%R(istep, is, js) * dt
-              prev                      = now
-              f%Rint(istep + 1, is, js) = now 
-            end do
+            call running_time_integral(f%R(:, is, js), dt, f%Rint(:, is, js))
           end if
         end do
       end do 

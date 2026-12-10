@@ -577,7 +577,7 @@ module mod_analyze_kijk
         state_sum = 0.0d0
         do js = 1, nstate
           if (boundary%is_connected(js, is2)) then
-            state_sum = state_sum + sum(f%K(:, js, ib)) * dt
+            state_sum = state_sum + time_integral(f%K(:, js, ib), dt)
           end if
         end do
         write(iw,'("Kint value at Boundary ", i5, i5, " : ", f15.7)') &
@@ -594,7 +594,7 @@ module mod_analyze_kijk
         do js = 1, nstate
           if (boundary%is_connected(js, is2)) then
             write(iw,'("Kint for ", i5, i5, i5," : ", f15.7)') &
-                    js, is2, is1, sum(f%K(:, js, ib)) * dt
+                    js, is2, is1, time_integral(f%K(:, js, ib), dt)
           end if
         end do
       end do

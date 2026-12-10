@@ -81,6 +81,14 @@ module mod_iepdyn_type
 
   integer, parameter, private :: FwrkInitialColumns = 64
 
+  ! Time integration on the grid t = it * dt_out (it = 0, ..., nt_range)
+  ! (all integrals over time should use these routines)
+  !
+  interface time_integral
+    module procedure time_integral_1d
+    module procedure time_integral_2d
+  end interface time_integral
+
   contains
 
 !-----------------------------------------------------------------------
@@ -158,6 +166,70 @@ module mod_iepdyn_type
       new_fwrk_column = fwrk%nk
 
     end function new_fwrk_column
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    pure function time_integral_1d(y, dt) result(val)
+!-----------------------------------------------------------------------
+!
+!  int_0^T y(t) dt  (rectangle rule over all grid points)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      real(8), intent(in) :: y(:)
+      real(8), intent(in) :: dt
+      real(8)             :: val
+
+
+      val = sum(y) * dt
+
+    end function time_integral_1d
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    pure function time_integral_2d(y, dt) result(val)
+!-----------------------------------------------------------------------
+!
+!  sum over the 2nd index of int_0^T y(t, :) dt
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      real(8), intent(in) :: y(:, :)
+      real(8), intent(in) :: dt
+      real(8)             :: val
+
+
+      val = sum(y) * dt
+
+    end function time_integral_2d
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    pure subroutine running_time_integral(y, dt, yint)
+!-----------------------------------------------------------------------
+!
+!  yint(it) = int_0^{t_it} y(t) dt = sum_{jt < it} y(jt) * dt
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      real(8), intent(in)  :: y(0:)
+      real(8), intent(in)  :: dt
+      real(8), intent(out) :: yint(0:)
+
+      ! Dummy
+      !
+      integer :: it
+
+
+      yint(0) = 0.0d0
+      do it = 1, ubound(yint, 1)
+        yint(it) = yint(it - 1) + y(it - 1) * dt
+      end do
+
+    end subroutine running_time_integral
 !-----------------------------------------------------------------------
 
 end module mod_iepdyn_type

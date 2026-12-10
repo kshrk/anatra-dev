@@ -708,7 +708,7 @@ module mod_analyze_kernel
         if (ib == 0) cycle
         is1 = b%b2p(1, ib)
         is2 = b%b2p(2, ib)
-        if (sum(f%K(:, :, ib)*dt) > 1.0d-5) then
+        if (time_integral(f%K(:, :, ib), dt) > 1.0d-5) then
           fwrk%h(is2, is1) = 100.0d0
         end if 
       end do
@@ -720,7 +720,7 @@ module mod_analyze_kernel
         write(iw,'("  state  <- from   :  sum")')
         do jb = -nboundary, nboundary
           if (jb == 0) cycle
-          ksum = sum(f%K(:, :, jb)) * dt
+          ksum = time_integral(f%K(:, :, jb), dt)
           write(iw,'(2x, i5, 4x, i5, 3x, ": ", f15.7)') b%b2p(2, jb), b%b2p(1, jb), ksum
         end do
         write(iw,*)

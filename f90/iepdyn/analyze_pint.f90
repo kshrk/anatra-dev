@@ -116,8 +116,8 @@ module mod_analyze_pint
         mapb(iu)            = ib
         mapb_inv(ib)        = iu
 
-        Mu(iu) = sum(f%M(0:nt_range, ib))
-        Ru(iu) = sum(f%R(0:nt_range, is2, is1))
+        Mu(iu) = time_integral(f%M(0:nt_range, ib),       dt)
+        Ru(iu) = time_integral(f%R(0:nt_range, is2, is1), dt)
 
         ju = 0
         do jb = -nboundary, nboundary
@@ -127,9 +127,7 @@ module mod_analyze_pint
           js2 = boundary%b2p(2, jb)
 
           if (is1 == js2) then
-            Kuu(iu, ju) = sum(f%K(0:nt_range, is2, jb))
-            !Kuu(iu, ju) = sum(f%K(1:nt_range-1, is2, jb)) &
-            !            + 0.5d0 * (f%K(0, is2, jb) + f%K(nt_range, is2, jb))
+            Kuu(iu, ju) = time_integral(f%K(0:nt_range, is2, jb), dt)
           end if 
         end do
       end do
@@ -144,7 +142,7 @@ module mod_analyze_pint
           if (boundary%conv_direc(ib)) then
             jb = -ib
             ju = mapb_inv(jb)
-            Ru(ju) = sum(f%R(0:nt_range, is2, is1))
+            Ru(ju) = time_integral(f%R(0:nt_range, is2, is1), dt)
             Ru(iu) = 0.0d0
 
             Kuu(ju, :) = 0.0d0
@@ -160,12 +158,12 @@ module mod_analyze_pint
         do ju = 1, nbt
           Xuu(ju, ju) = 1.0d0
           do iu = 1, nbt
-            Xuu(iu, ju) = Xuu(iu, ju) - Kuu(iu, ju) * dt
+            Xuu(iu, ju) = Xuu(iu, ju) - Kuu(iu, ju)
           end do
         end do
         
         do iu = 1, nbt
-          Qint(iu) = Ru(iu) * dt
+          Qint(iu) = Ru(iu)
         end do
         lda  = nbt
         ldb  = nbt
@@ -178,10 +176,10 @@ module mod_analyze_pint
             cycle
           end if
         
-          Pint(is) = sum(f%P0(0:nt_range, is)) * dt
+          Pint(is) = time_integral(f%P0(0:nt_range, is), dt)
           do iu = 1, nbt
             if (map(2, iu) /= is) cycle
-            Pint(is) = Pint(is) + abs(Mu(iu)) * dt * abs(Qint(iu)) 
+            Pint(is) = Pint(is) + abs(Mu(iu)) * abs(Qint(iu)) 
           end do
         end do
         
@@ -239,7 +237,7 @@ module mod_analyze_pint
         Xuu = 0.0d0
         do ju = 1, nbt
           do iu = 1, nbt
-            Xuu(iu, ju) = Kuu(iu, ju) * dt
+            Xuu(iu, ju) = Kuu(iu, ju)
           end do
         end do
 
@@ -264,27 +262,16 @@ module mod_analyze_pint
           stop
         end if
 
-        ! << DEBUG
-
-        !write(iw,'("Eigenvalue: ", f20.10)') wr(iu)
-        !do ju = 1, nbt
-        !  write(iw,'(i5,2x,f20.10)') ju, vr(ju, iu)
-        !end do 
-        ! >> DEBUG
-
         iu = maxloc(wr(:), dim = 1)
-        !Qinf(:) = vr(:, iu)
         Qinf(:) = abs(vr(:, iu))
 
         Pss = 0.0d0
         do is = 1, nstate 
           do ju = 1, nbt
             if (map(2, ju) /= is) cycle 
-            Pss(is) = Pss(is) + abs(Mu(ju)) * dt * abs(Qinf(ju)) 
+            Pss(is) = Pss(is) + abs(Mu(ju)) * abs(Qinf(ju)) 
           end do
         end do
-
-!        ! << DEBUG
 
         psum = 0.0
         do is = 1, nstate
