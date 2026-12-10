@@ -622,7 +622,7 @@ module mod_analyze_kijk
       character(len=MaxChar) :: fname
       integer                :: nt_range
       integer                :: nstate
-      real(8)                :: hsum, val
+      real(8)                :: val
 
       ! Dummy
       !
@@ -636,10 +636,7 @@ module mod_analyze_kijk
       nstate   = option%nstate
       nt_range = option%nt_range
 
-      hsum = sum(fwrk%h(:, :))
-      if (hsum < 0.999d0) then
-        return
-      end if
+      if (all(fwrk%h == 0.0d0)) return
 
       write(fname,'(a,".khist")') trim(output%fhead)
       call open_file(fname, io)
@@ -649,7 +646,7 @@ module mod_analyze_kijk
       do ks = 1, nstate
       do js = 1, nstate
         val = fwrk%h(js, ks)
-        if (val >= 0.999d0) then
+        if (val /= 0.0d0) then
           write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
         end if
       end do
@@ -662,7 +659,7 @@ module mod_analyze_kijk
         if (ik == 0) cycle
         do istep = 0, nt_range
           val = fwrk%K(istep, ik) 
-          if (val >= 1.0d-10) then
+          if (val /= 0.0d0) then
             write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, ks, istep, val
           end if
         end do 
@@ -687,7 +684,7 @@ module mod_analyze_kijk
       do ks = 1, nstate
       do js = 1, nstate
         val = fwrk%h(js, ks)
-        if (val >= 0.999d0) then
+        if (val /= 0.0d0) then
           write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
         end if
       end do
@@ -700,7 +697,7 @@ module mod_analyze_kijk
         if (ik == 0) cycle
         do istep = 0, nt_range
           val = fwrk%K(istep, ik) 
-          if (val >= 1.0d-10) then
+          if (val /= 0.0d0) then
             write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, ks, istep, val
           end if
         end do 

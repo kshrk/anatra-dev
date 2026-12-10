@@ -448,10 +448,7 @@ module mod_analyze_rij
       nstate   = option%nstate
       nt_range = option%nt_range
 
-      val = sum(f%R(:, :, :))
-      if (val < 0.999d0) then
-        return
-      end if
+      if (all(f%R == 0.0d0)) return
 
       write(fname, '(a,".krhist")') trim(output%fhead)
       if (is_gen) then
@@ -467,7 +464,7 @@ module mod_analyze_rij
       do is = 1, nstate
       do istep = 0, nt_range
         val = f%R(istep, is, js)
-        if (val >= 0.999d0) then
+        if (val /= 0.0d0) then
           write(io, '(i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, istep, val
         end if
       end do 

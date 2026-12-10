@@ -541,7 +541,7 @@ module mod_analyze_kernel
 
       ! Dummy
       !
-      integer :: inflx, ik, js1, is1, is2, ib, jb
+      integer :: ik, js1, is1, is2, jb
       integer :: istate
       real(8) :: sw, w, ksum
 
@@ -622,29 +622,25 @@ module mod_analyze_kernel
         end if 
       end do
 
-      ! Copy to work arrays
+      ! Store the weighted kernels in fwrk as effective histograms
+      ! (for output to khist/krhist):
+      !   h_jk = # of entries through jb (k -> j) in all files,
+      !   K    = K_ijk * h_jk * dt_out,
+      ! so that normalize_Kijk recovers K_ijk when the file is read.
       !
-      do ib = -nboundary, nboundary
-        if (ib == 0) cycle
-        is1 = b%b2p(1, ib)
-        is2 = b%b2p(2, ib)
-        do inflx = 1, b%n_influx_boundary(is1)
-          jb  = b%influx_boundary(inflx, is1)
-          js1 = b%b2p(1, jb)
-          ik  = fwrk%kmesh(is2, is1, js1)
-          if (ik == 0) cycle
-          fwrk%K(:, ik)  = f%K(:, is2, jb) * 100.0d0 * option%dt
-          fwrk%nstep_tot = 1
-        end do
-      end do
+      fwrk%h         = 0.0d0
+      fwrk%nstep_tot = f%nstep_tot
+      do jb = -nboundary, nboundary
+        if (jb == 0) cycle
+        js1 = b%b2p(1, jb)
+        is1 = b%b2p(2, jb)
+        fwrk%h(is1, js1) = f%hit_count(jb)
 
-      do ib = -nboundary, nboundary
-        if (ib == 0) cycle
-        is1 = b%b2p(1, ib)
-        is2 = b%b2p(2, ib)
-        if (time_integral(f%K(:, :, ib), dt) > 1.0d-5) then
-          fwrk%h(is2, is1) = 100.0d0
-        end if 
+        do is2 = 1, nstate
+          ik = fwrk%kmesh(is2, is1, js1)
+          if (ik == 0) cycle
+          fwrk%K(:, ik) = f%K(:, is2, jb) * f%hit_count(jb) * dt
+        end do
       end do
 
       ! Report sum_{exits} int K for each influx boundary

@@ -253,8 +253,7 @@ module mod_analyze
 
         if (ic%nfile_each_state(istate) == 0) cycle
 
-        fpatch           = f
-        fpatch%nstep_tot = 0
+        fpatch = f
         call calc_patch_kernels (istate, output, option, b, fpatch)
         call calc_Mjk_from_Kijk (option, b, fpatch)
         call setup_boundary_cond(option, b, fpatch)
