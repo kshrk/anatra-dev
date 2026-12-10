@@ -1,27 +1,23 @@
 !-----------------------------------------------------------------------
-    subroutine set_reflection(output, option, boundary, f)
+    subroutine set_reflection(option, boundary, f)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
       type(s_boundary), intent(inout) :: boundary
       type(s_func),     intent(inout) :: f
 
       ! I/O
       !
-      integer :: io
 
       ! Local
       !
       integer                :: nstate, nt_range, nt_extend, nboundary
       real(8)                :: dt
-      character(len=MaxChar) :: fname
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, jb, id, istep, jstep, iref
-      integer :: js1, js2
+      integer :: is, js, ib, iref
 
       ! Arrays
       !
@@ -65,29 +61,25 @@
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
-    subroutine set_product(output, option, boundary, f)
+    subroutine set_product(option, boundary, f)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
       type(s_boundary), intent(inout) :: boundary
       type(s_func),     intent(inout) :: f
 
       ! I/O
       !
-      integer :: io
 
       ! Local
       !
       integer                :: nstate, nt_range, nt_extend, nboundary
       real(8)                :: dt
-      character(len=MaxChar) :: fname
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, jb, id, istep, jstep, iprod
-      integer :: js1, js2
+      integer :: is, js, ib, iprod
 
       ! Arrays
       !

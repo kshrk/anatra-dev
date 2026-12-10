@@ -23,16 +23,14 @@
       character(len=MaxChar) :: fname
       logical                :: ws
 
-      integer                :: thread_id
 
       ! Dummy
       !
-      integer :: is, js, ks, is1, is2, js1, js2, iref
+      integer :: is, js, is1, is2, js1, js2
       integer :: iu, ju, ku
-      integer :: ib, jb, inflx, jnflx, id
+      integer :: ib, jb
       integer :: lda, ldb, ldvl, ldvr, info, lwork
       real(8) :: psum
-      real(8) :: t1, t2
 
       ! Arrays
       !
@@ -101,11 +99,7 @@
         mapb_inv(ib)        = iu
 
         Mu(iu) = sum(f%M(0:nt_range, ib))
-        !Mu(iu) = sum(f%M(1:nt_range-1, ib)) &
-        !       + 0.5d0 * (f%M(0, ib) + f%M(nt_range, ib))
         Ru(iu) = sum(f%R(0:nt_range, is2, is1))
-        !Ru(iu) = sum(f%R(1:nt_range-1, is2, is1)) &
-        !       + 0.5d0 * (f%R(0, is2, is1) + f%R(nt_range, is2, is1))
 
         ju = 0
         do jb = -nboundary, nboundary
@@ -133,8 +127,6 @@
             jb = -ib
             ju = mapb_inv(jb)
             Ru(ju) = sum(f%R(0:nt_range, is2, is1))
-            !Ru(ju) = sum(f%R(1:nt_range-1, is2, is1))  &
-            !       + 0.5d0*(f%R(0, is2, is1) + f%R(nt_range, is2, is1))
             Ru(iu) = 0.0d0
 
             Kuu(ju, :) = 0.0d0
@@ -255,14 +247,6 @@
         end if
 
         ! << DEBUG
-        !write(iw,*)
-        !write(iw,'("[ Eigenvalues ]")')
-        !do iu = 1, nbt
-        !  write(iw,'(i5,2x,f20.10, f20.10)') iu, wr(iu), wi(iu) 
-        !end do
-        !write(iw,*)
-        !write(iw,'("[ Eigenvector corresponding to steady state]")')
-        !iu = maxloc(wr(:), dim = 1)
 
         !write(iw,'("Eigenvalue: ", f20.10)') wr(iu)
         !do ju = 1, nbt
@@ -283,12 +267,6 @@
         end do
 
 !        ! << DEBUG
-!        write(iw,*)
-!        write(iw,'("[ Steady state population ]")')
-!        do is = 1, nstate
-!          write(iw,'(i5,2x,f20.10)') is, Pss(is)
-!        end do
-!        ! >> DEBUG
 
         psum = 0.0
         do is = 1, nstate

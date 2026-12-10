@@ -15,7 +15,7 @@
       ! Dummy
       !
       integer :: istep, is, js
-      real(8) :: rval, weight
+      real(8) :: weight
 
       ! Arrays
       !
@@ -74,7 +74,7 @@
 
       ! Dummy
       !
-      integer :: is, js, id, istep
+      integer :: is, id, istep
 
 
       if (.not. option%output_KRtcf) return

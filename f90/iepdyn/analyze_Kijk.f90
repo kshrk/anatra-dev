@@ -12,16 +12,14 @@
       integer :: nmol, nstate, nstep, nt_range, nt_sparse
       integer :: unp_id
       real(8) :: dt
-      logical :: is_final, is_prod, is_dissoc
-      integer :: n_visit_boundaries
+      logical :: is_final
 
       ! Dummy 
       !
-      integer :: istep, jstep, imol
-      integer :: is, js, ks, ls, ib, jb, ik
-      integer :: it, it_reac, it_diff, nt
+      integer :: istep, imol
+      integer :: is, js, ks, ls, ik
+      integer :: it_diff
       integer :: ista, iend, ireac
-      integer :: iprod, idissoc
 
       ! Arrays
       !
@@ -44,8 +42,6 @@
         allocate(states_visited(nstate))
       end if
 
-      !fwrk%nstep_tot   = fwrk%nstep_tot + floor(dble(nstep)/nt_sparse) * nt_sparse 
-      !fwrk%nstep_tot   = fwrk%nstep_tot + nstep 
 
       do imol = 1, nmol
 
@@ -175,20 +171,15 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine update_Kijk_from_hist(io, option, fwrk)
+    subroutine update_Kijk_from_hist(io, fwrk)
 !-----------------------------------------------------------------------
       implicit none
 
       integer,          intent(in)    :: io
-      type(s_option),   intent(in)    :: option
       type(s_fwrk),     intent(inout) :: fwrk
 
       ! Local
       !
-      integer :: nmol, nstep, nt_range, nt_sparse
-      integer :: unp_id
-      real(8) :: dt
-      logical :: is_final, is_prod, is_dissoc
 
       ! Dummy 
       !
@@ -311,7 +302,7 @@
 
       ! Dummy
       !
-      integer :: istep, is, is1, is2, js, ib
+      integer :: is1, is2, ib
       real(8) :: state_sum
 
 
@@ -359,7 +350,6 @@
           is2 = boundary%b2p(2, ib)
         
           write(iw,'(i5,i5," : ", f20.10)') is2, is1, f%hit_count(ib) 
-          !write(iw,'(i5,i5," from K : ", f20.10)') is2, is1, sum(f%K(:, :, ib)) * f%hit_count(ib) * dt
         end do
         write(iw,*)
       end if
@@ -389,7 +379,7 @@
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, id, istep
+      integer :: js, is1, is2, ib, id, istep
 
 
       if (.not. option%output_Kijk)  return
@@ -468,7 +458,7 @@
 
       ! Dummy
       !
-      integer :: istep, is, is1, is2, js, ib
+      integer :: is1, is2, js, ib
       real(8) :: state_sum
 
 
@@ -499,8 +489,6 @@
         end do
         write(iw,'("Kint value at Boundary ", i5, i5, " : ", f15.7)') &
               is2, is1, state_sum
-        !write(iw,'("Hist value at Boundary ", i5, i5, " : ", f15.7)') &
-        !      is2, is1, f%hit_count(ib)
       end do
 
       write(iw,*)

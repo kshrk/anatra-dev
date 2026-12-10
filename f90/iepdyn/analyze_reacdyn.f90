@@ -20,16 +20,15 @@
       real(8)                :: calc_time_sta, calc_time_end
       character(len=MaxChar) :: fname
 
-      integer                :: thread_id
 
       ! Dummy
       !
       integer :: is, js, is1, is2, js1, js2
-      integer :: ib, jb, inflx, jnflx, id, istep, jstep, jsta
-      integer :: it, it_kfr, it_mfr, it_rel
-      integer :: ncount, nt_life
+      integer :: ib, jb, inflx, istep, jstep, jsta
+      integer :: it, it_kfr, it_rel
+      integer :: nt_life
       real(8) :: psum, pint
-      real(8) :: pval, qval, rval
+      real(8) :: qval, rval
 
       ! Arrays
       !
@@ -177,7 +176,6 @@
 
         !!$omp single
         if (mod(istep, 1000) == 0) then
-        !if (mod(istep, 1) == 0) then
           write(iw,'("Step: ", i20, " Time: ", f20.10)') istep, istep * dt
         end if
         !!$omp end single 
@@ -194,12 +192,11 @@
             if (boundary%conv_direc(-ib)) cycle
           end if
 
-          if (option%use_constant_Qij .and. boundary%is_cQij(ib)) then
-            Qij(it, ib) = boundary%cQij(ib)
-            !if (istep == 0) then
-            !  write(iw,'("Constant-Qij ", i5,2x,e15.7)') ib, Qij(ib, it)
-            !end if
-            cycle
+          if (option%use_constant_Qij) then
+            if (boundary%is_cQij(ib)) then
+              Qij(it, ib) = boundary%cQij(ib)
+              cycle
+            end if
           end if
 
           is1  = boundary%b2p(1, ib)
@@ -220,7 +217,6 @@
             cycle
           end if
 
-          !if (istep == 0) cycle
           do inflx = 1, boundary%n_influx_boundary(is1)
             jb  = boundary%influx_boundary(inflx, is1)
             js1 = boundary%b2p(1, jb)
@@ -274,36 +270,6 @@
         end do
 
 !        !!$omp do schedule(dynamic)
-!        do is = 1, nstate
-!
-!          pval = 0.0d0
-!          if (istep <= nt_range .and. option%is_initial(is)) then
-!            pval = pval + f%P0(it, is)
-!          end if
-!
-!          if (istep == 0) then
-!            Pi(it, is) = pval
-!            cycle
-!          end if
-!
-!          do inflx = 1, boundary%n_influx_boundary(is)
-!            ib = boundary%influx_boundary(inflx, is)
-!            jsta = max(0, istep - nt_life)
-!            rval = 0.0d0
-!            do it_mfr = 2, tind_mfr_final(ib)
-!              jstep  = tind_mfr(it_mfr, ib)
-!              it_rel = istep - jstep - jsta
-!              if (it_rel < 0) cycle 
-!              rval = rval + dt * mfr(it_mfr, ib) * Qij(it_rel, ib)
-!            end do
-!
-!            pval = pval + rval
-!            pval = pval + Mfinal(ib) * Qint(ib)
-!          end do
-!          Pi(it, is) = pval
-!        end do
-!        !!$omp end do
-!        !!$omp barrier
 
         ! Output
         !
@@ -311,7 +277,6 @@
         psum = 0.0d0
         do is = 1, nstate
           if (option%is_initial(is)) then
-            !psum = psum + Pi(it, is)
             psum = psum + Pold(is)
           end if
         end do
@@ -366,7 +331,6 @@
           Qij(nt_life, :) = 0.0d0
           Pi(nt_life, :)  = 0.0d0
 
-          !it = it - 1
 
         end if
 

@@ -13,7 +13,7 @@
       integer :: nstate_old, nstate, nalias
       integer :: i, j, k, ik, jk
       integer :: ialias
-      integer :: nt_range, nboundary
+      integer :: nt_range
 
       ! Arrays
       !

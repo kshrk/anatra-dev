@@ -16,7 +16,7 @@
       ! Dummy 
       !
       integer :: istep, jstep, ito, imol, iend
-      integer :: is, js, it, it_reac, it_diff, nt
+      integer :: is, js, it_reac, it_diff
       integer :: unp_id
       real(8) :: dt
 
@@ -26,11 +26,6 @@
       integer, allocatable :: rand(:)
       
 
-      !if (.not. option%use_perturbed_traj) then
-      !  write(iw,'("Update_Rsto_Rij> Error.")')
-      !  write(iw,'("use_perturbed_traj should be .true.")')
-      !  stop
-      !end if
 
       if (.not. (state%use_for_Rij == -1 .or. state%use_for_Rij == 1)) return
 
@@ -85,10 +80,6 @@
           js      = state%data(jstep, imol)
           it_reac = -1
 
-          !if (js /= unp_id .and. unp_id /= -1) then
-          !  write(iw,'("Update_rsto_Rij> Error. Something went wrong")')
-          !  stop
-          !end if 
 
           do istep = nt_sparse + jstep, nstep, nt_sparse
             is = state%data(istep, imol)
@@ -99,11 +90,6 @@
             end if
           end do
 
-          !if (it_reac == -1) then
-          !  write(iw,'("Calc_Rij_wo_normalize> ")')
-          !  write(iw,'("Molecule ", i5, ": No reaction is observed.")') imol
-          !  cycle 
-          !end if
            
           do istep = 0, it_reac, nt_sparse
             it_diff              = it_reac - istep
@@ -133,8 +119,8 @@
 
       ! Dummy 
       !
-      integer :: istep, jstep, imol
-      integer :: is, js, it, it_reac, it_diff, nt
+      integer :: istep, imol
+      integer :: is, js, it_reac, it_diff
       integer :: unp_id
       real(8) :: dt
 
@@ -188,12 +174,11 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine update_Rij_from_hist(io, option, f)
+    subroutine update_Rij_from_hist(io, f)
 !-----------------------------------------------------------------------
       implicit none
 
       integer,        intent(in)    :: io
-      type(s_option), intent(in)    :: option
       type(s_func),   intent(inout) :: f
 
       ! Local
@@ -236,7 +221,7 @@
 
       ! Dummy
       !
-      integer :: istep, is, js
+      integer :: is, js
       real(8) :: state_sum, weight
 
 

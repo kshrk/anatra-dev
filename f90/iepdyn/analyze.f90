@@ -82,15 +82,13 @@ module mod_analyze
 
   contains
 !-----------------------------------------------------------------------
-    subroutine analyze(input, einput, output, option, timegrid)
+    subroutine analyze(input, output, option)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_input),       intent(in)    :: input
-      type(s_extra_input), intent(in)    :: einput
       type(s_output),      intent(in)    :: output
       type(s_option),      intent(inout) :: option
-      type(s_timegrid),    intent(in)    :: timegrid 
 
       ! I/O
       !
@@ -100,13 +98,11 @@ module mod_analyze
       type(s_func)     :: f, fpatch
       type(s_inpcond)  :: ic
       type(s_boundary) :: boundary
-      type(s_cv)       :: cv
-      type(s_state)    :: state
       type(s_fwrk)     :: fwrk
       type(s_infprop)  :: ip
 
       integer :: iseed
-      integer :: nf, niter 
+      integer :: niter
       logical :: is_gen
 
       integer :: nstate, nt_range, nboundary
@@ -114,7 +110,7 @@ module mod_analyze
 
       ! Dummy
       !
-      integer :: iter, jter, istate, ib 
+      integer :: iter, istate
 
       ! Arrays
       !
@@ -129,6 +125,7 @@ module mod_analyze
       calc_Pint   = option%calc_Pint
       calc_Steady = option%calc_Steady
 
+      iseed = option%iseed
       call get_seed         (iseed)
       call initialize_random(iseed)
 
@@ -153,7 +150,7 @@ module mod_analyze
         option%calc_Pint   = .false.
         option%calc_Steady = .true.
 
-        call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
+        call calc_biased_kernels  (output, option, ic, boundary, fwrk, &
                                    verbose = .false.)
 
         if (option%update_weight) then
@@ -163,27 +160,15 @@ module mod_analyze
             write(iw,*)
 
             if (option%weight_type == 0 .or. option%weight_type == 1) then
-              call calc_weighted_kernels(output, option, boundary, ip, f, fwrk)
+              call calc_weighted_kernels(output, option, boundary, f, fwrk)
               call calc_Mjk_from_Kijk   (option, boundary, f)
               call check_Kijk           (option, boundary, f)
-              call setup_boundary_cond  (output, option, boundary, f)
+              call setup_boundary_cond  (option, boundary, f)
               call reacdyn_pint(output, option, boundary, f, ip, write_steady = .false.)
               call update_weight        (option, ip)
 
             else if (option%weight_type == 2) then
 
-              !if (iter == 1) then
-              !  option%weight_type = 0
-              !  do jter = 1, niter 
-              !    call calc_weighted_kernels(option, boundary, fj, f, fwrk)
-              !    call calc_Mjk_from_Kijk   (option, boundary, f)
-              !    call check_Kijk           (option, boundary, f)
-              !    call setup_boundary_cond  (output, option, boundary, f)
-              !    call reacdyn_pint(output, option, boundary, f, ip, write_steady = .false.)
-              !    call update_weight        (option, ip)
-              !  end do
-              !  option%weight_type = 2
-              !end if
 
               ! Allocate
               !
@@ -230,26 +215,19 @@ module mod_analyze
                 !
                 call calc_patch_kernels(istate, output, option, boundary, fpatch)
                 call calc_Mjk_from_Kijk(option, boundary, fpatch)
-                call setup_boundary_cond(output, option, boundary, fpatch)
+                call setup_boundary_cond(option, boundary, fpatch)
                 call reacdyn_pint(output, option, boundary, fpatch, ip, write_steady = .false.)
                 Sjk(:, istate) = ip%Sjk(:)
 
-                !write(iw,'("Sjk value for trajectory group ", i0)') istate
-                !write(iw,*)
-                !do ib = -nboundary, nboundary
-                !  if (ib == 0) cycle
-                !  write(iw,'(i5,i5,f20.10)') boundary%b2p(2, ib), boundary%b2p(1, ib), Sjk(ib, istate)
-                !end do
-                !write(iw,*)
                 
               end do
 
-              call calc_weighted_kernels(output, option, boundary, ip, fpatch, fwrk, Sjk = Sjk)
+              call calc_weighted_kernels(output, option, boundary, fpatch, fwrk, Sjk = Sjk)
               call calc_Mjk_from_Kijk   (option, boundary, fpatch)
 
               f = fpatch
 
-              call setup_boundary_cond  (output, option, boundary, fpatch)
+              call setup_boundary_cond  (option, boundary, fpatch)
               call reacdyn_pint(output, option, boundary, fpatch, ip, write_steady = .false.)
               call update_weight        (option, ip)
 
@@ -260,9 +238,9 @@ module mod_analyze
         ! Re-calculate weighted kernels to remove boundary cond.
         !
         if (option%weight_type == 0 .or. option%weight_type == 1) then
-          call calc_weighted_kernels(output, option, boundary, ip, f, fwrk)
+          call calc_weighted_kernels(output, option, boundary, f, fwrk)
         else if (option%weight_type == 2) then
-          call calc_weighted_kernels(output, option, boundary, ip, f, fwrk, Sjk = Sjk)
+          call calc_weighted_kernels(output, option, boundary, f, fwrk, Sjk = Sjk)
         end if
         call calc_Mjk_from_Kijk   (option, boundary, f)
         call check_Kijk           (option, boundary, f)
@@ -293,7 +271,7 @@ module mod_analyze
 
       ! Setup boundary conditions 
       !
-      call setup_boundary_cond(output, option, boundary, f)
+      call setup_boundary_cond(option, boundary, f)
 
       ! Setup constant Qij 
       ! (if use_constant_Qij = .true.)
@@ -318,7 +296,7 @@ module mod_analyze
       ! Conduct Cumulative analysis 
       ! (if check_cumulative = .true.)
       !
-      call calc_cumulative(input, output, option, boundary, ip, ic, fwrk)
+      call calc_cumulative(input, output, option, boundary, ic, fwrk)
 
       ! Conduct Sensitivity-Error analysis
       ! (if check_senserr = .true.)
@@ -397,12 +375,7 @@ module mod_analyze
       integer :: is, ifile 
 
 
-      !if (.not. option%use_perturbed_traj) return
 
-      !write(iw,*)
-      !write(iw,'("Analyze> Read f_unperturbed_id file")')
-      !write(iw,'("Note: unperturbed state info.&
-      !          & is used only if use_perturbed_traj = .true.")')
 
       ! Setup
       !
@@ -435,6 +408,7 @@ module mod_analyze
       ic%nfile_each_state = 0
       do ifile = 1, nfile
         is                      = ic%unperturbed_ids(ifile)
+        if (is <= 0) cycle
         ic%nfile_each_state(is) = ic%nfile_each_state(is) + 1
       end do
 
@@ -478,22 +452,17 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine setup_boundary_cond(output, option, boundary, f) 
+    subroutine setup_boundary_cond(option, boundary, f) 
 !-----------------------------------------------------------------------
       implicit none
       
-      type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option 
       type(s_boundary), intent(inout) :: boundary
       type(s_func),     intent(inout) :: f 
 
 
-      !write(iw,*)
-      !write(iw,'("Analyze> Setup boundary conditions")')
-      call set_reflection(output, option, boundary, f) 
-      call set_product   (output, option, boundary, f)
-      !write(iw,'(">> Done")')
-!
+      call set_reflection(option, boundary, f) 
+      call set_product   (option, boundary, f)
     end subroutine setup_boundary_cond 
 !-----------------------------------------------------------------------
 
@@ -532,8 +501,8 @@ module mod_analyze
       ! Allocate
       !
       if (.not. allocated(boundary%is_cQij)) then
-        allocate(boundary%is_cQij(nb))
-        allocate(boundary%cQij(nb))
+        allocate(boundary%is_cQij(-nb:nb))
+        allocate(boundary%cQij(-nb:nb))
       end if
       boundary%is_cQij = .false.
       boundary%cQij    = 0.0d0
@@ -642,8 +611,8 @@ module mod_analyze
 
         ! Setup Boundary conditions
         !
-        call set_reflection(output, option, boundary, fs) 
-        call set_product   (output, option, boundary, fs)
+        call set_reflection(option, boundary, fs) 
+        call set_product   (option, boundary, fs)
 
         ! Calculate steady-state properties
         !
@@ -657,7 +626,7 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_cumulative(input, output, option, boundary, ip, ic, fwrk) 
+    subroutine calc_cumulative(input, output, option, boundary, ic, fwrk) 
 !-----------------------------------------------------------------------
       implicit none
      
@@ -665,7 +634,6 @@ module mod_analyze
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(inout) :: option
       type(s_boundary), intent(inout) :: boundary
-      type(s_infprop),  intent(inout) :: ip
       type(s_inpcond),  intent(inout) :: ic 
       type(s_fwrk),     intent(inout) :: fwrk 
 
@@ -675,14 +643,14 @@ module mod_analyze
 
       ! Local
       !
-      integer      :: nstate, block_size, ntraj_each, niter
+      integer      :: nstate, block_size, niter
       logical      :: calc_Pint, calc_Steady 
       type(s_func) :: fs
       integer      :: nreflect, reflection_state_ids(MaxStates)
 
       ! Dummy
       !
-      integer :: is, js, iblock, itraj, iter
+      integer :: is, js, iblock, iter
 
       ! Array
       !
@@ -793,10 +761,10 @@ module mod_analyze
 
         if (option%use_weight_for_Kijk) then
           if (iblock == 1) then
-            call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
+            call calc_biased_kernels  (output, option, ic, boundary, fwrk, &
                                        verbose = .false.)
           else
-            call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
+            call calc_biased_kernels  (output, option, ic, boundary, fwrk, &
                                        is_errex = option%is_errex, verbose = .false.)
           end if
 
@@ -804,13 +772,9 @@ module mod_analyze
           option%calc_Pint   = .false.
           if (option%update_weight) then
             do iter = 1, niter
-              !write(iw,*)
-              !write(iw,'("Iteration for determining weights: ", i0)') iter 
-              !write(iw,*)
-              call calc_weighted_kernels(output, option, boundary, ip, fs, fwrk)
+              call calc_weighted_kernels(output, option, boundary, fs, fwrk)
               call calc_Mjk_from_Kijk   (option, boundary, fs)
-              !call check_Kijk           (option, boundary, fs)
-              call setup_boundary_cond  (output, option, boundary, fs)
+              call setup_boundary_cond  (option, boundary, fs)
               call reacdyn_pint(output, option, boundary, fs, ipse(iblock), write_steady = .false.)
               call update_weight        (option, ipse(iblock), verbose = .false.)
             end do
@@ -818,7 +782,7 @@ module mod_analyze
 
           ! Re-calculate weighted kernels to remove boundary cond.
           !
-          call calc_weighted_kernels(output, option, boundary, ip, fs, fwrk)
+          call calc_weighted_kernels(output, option, boundary, fs, fwrk)
           call calc_Mjk_from_Kijk   (option, boundary, fs)
           call check_Kijk           (option, boundary, fs)
 
@@ -855,9 +819,7 @@ module mod_analyze
         ! Setup Boundary conditions
         !
 
-        call setup_boundary_cond(output, option, boundary, fs)
-        !call set_reflection(output, option, boundary, fs) 
-        !call set_product   (output, option, boundary, fs)
+        call setup_boundary_cond(option, boundary, fs)
 
         ! Calculate steady-state properties
         !
@@ -957,8 +919,8 @@ module mod_analyze
 
         ! Setup Boundary conditions
         !
-        call set_reflection(output, option, boundary, fs) 
-        call set_product   (output, option, boundary, fs)
+        call set_reflection(option, boundary, fs) 
+        call set_product   (option, boundary, fs)
 
         ! Calculate steady-state properties
         !
@@ -1127,13 +1089,11 @@ module mod_analyze
       ! I/O
       !
       integer                :: io
-      character(len=MaxChar) :: fname 
 
       ! Local
       !
-      character(len=MaxChar) :: line
-      integer                :: ndim, nstep, nfile, nstate
-      integer                :: nt_range, unp_id
+      integer                :: ndim, nfile, nstate
+      integer                :: nt_range
       integer                :: nboundary
       logical                :: is_end
       logical                :: sb, vb
@@ -1144,7 +1104,7 @@ module mod_analyze
 
       ! Dummy
       !
-      integer :: ifile, istep, iseg, is, js, is1, is2, ib, id, idir, ierr
+      integer :: ifile, iseg, id, ierr
       integer :: id_traj, ilen
 
       ! Arrays
@@ -1198,7 +1158,6 @@ module mod_analyze
 
           ! For sensitivity analysis
           !    
-          !if (option%use_perturbed_traj .and. option%check_senserr) then
           if (option%is_funp_specified .and. option%check_senserr) then
             id = ic%unperturbed_ids(ifile)
             if (id > 0) then
@@ -1211,7 +1170,6 @@ module mod_analyze
 
           ! For block average or cumulative analysis
           !    
-          !if (option%use_perturbed_traj .and. (option%check_blockave .or. option%check_cumulative)) then
           if (option%is_funp_specified .and. (option%check_blockave .or. option%check_cumulative)) then
 
             if (option%conv_check_type == ConvCheckTypeNumber) then
@@ -1282,7 +1240,7 @@ module mod_analyze
        
               ! Update Connectivity
               !
-              call get_state_connectivity(output, option, state, b)
+              call get_state_connectivity(option, state, b)
        
               ! Update R- and K-functions
               !
@@ -1318,7 +1276,6 @@ module mod_analyze
 
             ! For sensitivity analysis
             !    
-            !if (option%use_perturbed_traj .and. option%check_senserr) then
             if (option%is_funp_specified .and. option%check_senserr) then
               id = ic%unperturbed_ids(ifile)
               if (id > 0) then
@@ -1332,7 +1289,6 @@ module mod_analyze
 
             ! For block average or cumulative analysis
             !    
-            !if (option%use_perturbed_traj .and. (option%check_blockave .or. option%check_cumulative)) then
             if (option%is_funp_specified .and. (option%check_blockave .or. option%check_cumulative)) then
               id = ic%unperturbed_ids(ifile)
               if (id > 0) then
@@ -1348,20 +1304,18 @@ module mod_analyze
           end if ! ifile <= nkhist 
 
           if (vb) then
-            !write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(input%fcv(ifile))
             write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(ic%histfiles(ifile))
           end if
 
           iseg   = 0
           is_end = .false.
-          !call open_file(input%fcv(ifile), io, stat = 'old')
           call open_file(ic%histfiles(ifile), io, stat = 'old')
 
           call seek_line(io, 'KIJK', ierr)
-          if (ierr == 0) call update_Kijk_from_hist(io, option, fwrk)
+          if (ierr == 0) call update_Kijk_from_hist(io, fwrk)
 
           call seek_line(io, 'RIJ', ierr)
-          if (ierr == 0) call update_Rij_from_hist(io, option, f) 
+          if (ierr == 0) call update_Rij_from_hist(io, f) 
             
           close(io)
         end do
@@ -1454,7 +1408,7 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_biased_kernels(input, output, option, ic, b, fwrk, &
+    subroutine calc_biased_kernels(output, option, ic, b, fwrk, &
                                    is_errex, verbose)
 !-----------------------------------------------------------------------
 !
@@ -1467,7 +1421,6 @@ module mod_analyze
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_input),     intent(in)    :: input
       type(s_output),    intent(in)    :: output
       type(s_option),    intent(in)    :: option
       type(s_inpcond),   intent(in)    :: ic
@@ -1589,10 +1542,10 @@ module mod_analyze
           call open_file(ic%histfiles(ifile), io, stat = 'old')
 
           call seek_line(io, 'KIJK', ierr)
-          if (ierr == 0) call update_Kijk_from_hist(io, option, fwrk)
+          if (ierr == 0) call update_Kijk_from_hist(io, fwrk)
 
           call seek_line(io, 'RIJ', ierr)
-          if (ierr == 0) call update_Rij_from_hist(io, option, fw) 
+          if (ierr == 0) call update_Rij_from_hist(io, fw) 
 
           close(io)
         end do
@@ -1624,7 +1577,7 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_weighted_kernels(output, option, b, ip, f, fwrk, Sjk)
+    subroutine calc_weighted_kernels(output, option, b, f, fwrk, Sjk)
 !-----------------------------------------------------------------------
 !
 !  Mix trajectory-group kernels into f%K.
@@ -1643,7 +1596,6 @@ module mod_analyze
       type(s_output),    intent(in)    :: output
       type(s_option),    intent(in)    :: option
       type(s_boundary),  intent(inout) :: b
-      type(s_infprop),   intent(inout) :: ip
       type(s_func),      intent(inout) :: f
       type(s_fwrk),      intent(inout) :: fwrk
       real(8), optional, intent(inout) :: Sjk(-b%nboundary:b%nboundary, option%nstate)
@@ -1835,11 +1787,10 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine get_state_connectivity(output, option, state, boundary)
+    subroutine get_state_connectivity(option, state, boundary)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
       type(s_state),    intent(in)    :: state 
       type(s_boundary), intent(inout) :: boundary 
@@ -1855,8 +1806,6 @@ module mod_analyze
 
       ! I/O
       !
-      integer                :: io
-      character(len=MaxChar) :: fname
 
 
       ! Setup
@@ -1910,8 +1859,6 @@ module mod_analyze
 
       ! I/O
       !
-      integer                :: io
-      character(len=MaxChar) :: fname
 
 
       ! Setup
@@ -1949,8 +1896,7 @@ module mod_analyze
 
       ! Dummy
       !
-      integer :: istep, imol, is, js
-      integer :: snow, sprev
+      integer :: is, js
 
 
       ! Setup

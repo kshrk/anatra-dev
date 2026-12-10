@@ -14,10 +14,8 @@
 
       ! Dummy 
       !
-      integer :: istep, jstep, imol
-      integer :: is, js, is1, is2, ib
-      integer :: it, it_reac, it_diff, nt
-      integer :: ista, iend, ireac
+      integer :: istep
+      integer :: js, is1, is2, ib
 
       ! Arrays
       !
@@ -73,15 +71,6 @@
               f%M(istep, ib) = f%M(istep, ib) + ksum(js, ib) 
             end if 
 
-            !if (f%M(istep, ib) < 0.0d0) then
-            !  if (abs(f%M(istep, ib)) > 1.0d-3) then
-            !    write(iw,'("Calc_Mjk_from_Kijk> Error.")')
-            !    write(iw,'("Negative population has been detected. stop")')
-            !    stop
-            !  else
-            !    f%M(istep, ib) = 0.0d0
-            !  end if 
-            !end if
           end do
 
         end do
@@ -114,7 +103,7 @@
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, id, istep
+      integer :: is1, is2, ib, id, istep
 
 
       if (.not. option%output_KRtcf) return
@@ -137,8 +126,7 @@
         is1 = boundary%b2p(1, ib)
         is2 = boundary%b2p(2, ib)
 
-        write(io,'("# Col. ", i0, " Mij : ", i0, &
-                   " <= ", i0, " < ", i0)') id + 1, is2, is2, is1
+        write(io,'("# Col. ", i0, " Mij : ", i0, " <= ", i0, " < ", i0)') id + 1, is2, is2, is1
         id = id + 1 
 
       end do

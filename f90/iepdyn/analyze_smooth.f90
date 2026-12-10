@@ -14,8 +14,8 @@
 
       ! Dummy
       !
-      integer :: istep, is, js, is1, is2, ib, jb, inflx
-      real(8) :: state_sum, rsum, ksum
+      integer :: is, js, is1, is2, ib, jb, inflx
+      real(8) :: rsum, ksum
 
       ! Arrays
       !
@@ -123,7 +123,6 @@ subroutine smooth_histogram(n, x, y, nk)
     !--------------------------------------------------
 
     orig_int = sum(x)
-    !orig_int = sum(x(2:n-1)) + 0.5d0 * (x(1) + x(n))
 
     !--------------------------------------------------
     ! Convolution
@@ -154,7 +153,6 @@ subroutine smooth_histogram(n, x, y, nk)
     !--------------------------------------------------
 
     smooth_int = sum(y)
-    !smooth_int = sum(y(2:n-1)) + 0.5d0*(y(1) + y(n))
 
     if (abs(smooth_int) > tiny(smooth_int)) then
         scale = orig_int / smooth_int
@@ -165,71 +163,4 @@ subroutine smooth_histogram(n, x, y, nk)
 
 end subroutine smooth_histogram
 
-!!-----------------------------------------------------------------------
-!    subroutine smooth_histogram(n, x, y)
-!!-----------------------------------------------------------------------
-!
-!      implicit none
-!
-!      integer, intent(in) :: n
-!
-!      real(8), intent(in)  :: x(n)
-!      real(8), intent(out) :: y(n)
-!
-!      integer :: i
-!      integer :: j
-!      integer :: idx
-!
-!      real(8), parameter :: kernel(5) = (/ &
-!          1.d0/16.d0, &
-!          4.d0/16.d0, &
-!          6.d0/16.d0, &
-!          4.d0/16.d0, &
-!          1.d0/16.d0 /)
-!
-!      real(8) :: value
-!      real(8) :: sumw
-!      real(8) :: orig_int
-!      real(8) :: smooth_int
-!      real(8) :: scale
-!
-!      !-----------------------------------------
-!      ! Original rectangular integral
-!      !-----------------------------------------
-!
-!      orig_int = sum(x)
-!
-!      do i = 1, n
-!
-!          value = 0.0d0
-!          sumw  = 0.0d0
-!
-!          do j = -2, 2
-!
-!              idx = i + j
-!
-!              if (idx >= 1 .and. idx <= n) then
-!                  value = value + kernel(j+3) * x(idx)
-!                  sumw  = sumw  + kernel(j+3)
-!              endif
-!
-!          enddo
-!
-!          y(i) = value / sumw
-!
-!      enddo
-!
-!      !-----------------------------------------
-!      ! Preserve rectangular integral
-!      !-----------------------------------------
-!
-!      smooth_int = sum(y)
-!
-!      if (abs(smooth_int) > tiny(smooth_int)) then
-!          scale = orig_int / smooth_int
-!          y = y * scale
-!      endif
-!
-!
-!    end subroutine smooth_histogram
 !!-----------------------------------------------------------------------

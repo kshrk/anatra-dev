@@ -6,15 +6,13 @@ program main
   use mod_analyze
 
   type(s_input)       :: input
-  type(s_extra_input) :: einput
   type(s_output)      :: output
   type(s_option)      :: option 
-  type(s_timegrid)    :: timegrid 
 
   call show_title
   call show_usage
-  call read_ctrl  (input, einput, output, option, timegrid)
-  call analyze    (input, einput, output, option, timegrid)
+  call read_ctrl  (input, output, option)
+  call analyze    (input, output, option)
   call termination("IEPDYN Analysis")
 
 end program main 

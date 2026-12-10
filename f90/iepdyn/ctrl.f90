@@ -91,6 +91,7 @@ module mod_ctrl
     integer :: smooth_order                       = 5
     integer :: niter_for_weight                   = 10
     integer :: max_visit_boundaries               = 100000000
+    integer :: iseed                              = 0
 
     ! File names 
     !
@@ -146,19 +147,6 @@ module mod_ctrl
 
   end type s_option
 
-  type s_extra_input
-    character(len=MaxChar) :: f_connect   = ''
-    character(len=MaxChar) :: f_init_d    = ''
-    character(len=MaxChar) :: f_rbin_head = ''
-    character(len=MaxChar) :: f_kbin_head = ''
-  end type s_extra_input
-
-  type :: s_timegrid
-    integer :: ng
-    real(8), allocatable :: val(:)
-    integer, allocatable :: ind(:)
-  end type s_timegrid
-
   ! subroutines
   !
   public  :: read_ctrl
@@ -170,15 +158,13 @@ module mod_ctrl
   contains
 
 !-----------------------------------------------------------------------
-    subroutine read_ctrl(input, einput, output, option, timegrid)
+    subroutine read_ctrl(input, output, option)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_input),       intent(out) :: input
-      type(s_extra_input), intent(out) :: einput
       type(s_output),      intent(out) :: output
       type(s_option),      intent(out) :: option 
-      type(s_timegrid),    intent(out) :: timegrid 
 
       ! I/O
       !
@@ -197,7 +183,7 @@ module mod_ctrl
       call show_input       (input)
       call read_ctrl_output (io, output)
       call show_output      (output)
-      call read_ctrl_option (io, option, timegrid)
+      call read_ctrl_option (io, option)
       call read_ctrl_state  (io, option)
       if (option%init_type == InitTypeQ) then
         call read_ctrl_Qij_init (io, option)
@@ -208,15 +194,13 @@ module mod_ctrl
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
-    subroutine read_ctrl_option(io, option, timegrid)
+    subroutine read_ctrl_option(io, option)
 !-----------------------------------------------------------------------
       implicit none
 !
-      integer, parameter :: ndim_max = 3 
 !
       integer,          intent(in)  :: io
       type(s_option),   intent(out) :: option
-      type(s_timegrid), intent(out) :: timegrid
 
       logical :: use_perturbed_traj      = .false.
       logical :: use_traj_for_Rij        = .false.
@@ -270,6 +254,7 @@ module mod_ctrl
       integer :: smooth_order                       = 5
       integer :: niter_for_weight                   = 10
       integer :: max_visit_boundaries               = 100000000
+      integer :: iseed                              = 0
       real(8) :: temperature                        = 300.0d0
       real(8) :: dt
       real(8) :: t_sparse
@@ -279,12 +264,12 @@ module mod_ctrl
 
       ! Local
       !
-      integer :: nreflect = 0, nproduct = 0, ndissoc = 0, ninitial = 0, nselect = 0
+      integer :: nreflect = 0, nproduct = 0, ndissoc = 0, ninitial = 0
       integer :: nerrex   = 0, nnegper  = 0, nalias  = 0, nKijk_init = 0
 
       ! Dummy
       !
-      integer :: i, j, it, id
+      integer :: i, id
       integer :: iopt, ierr
 
 
@@ -339,6 +324,7 @@ module mod_ctrl
         smooth_order,               &
         niter_for_weight,           &
         max_visit_boundaries,       &
+        iseed,                      &
         temperature,                &
         dt,                         &
         t_sparse,                   &
@@ -626,6 +612,7 @@ module mod_ctrl
       option%smooth_order            = smooth_order
       option%niter_for_weight        = niter_for_weight
       option%max_visit_boundaries    = max_visit_boundaries
+      option%iseed                   = iseed
       option%temperature             = temperature
       option%dt                      = dt
       option%t_sparse                = t_sparse
@@ -667,9 +654,6 @@ module mod_ctrl
       option%nt_sparse = nint(option%t_sparse / option%dt)
       option%dt_out    = option%dt * option%nt_sparse
 
-      !option%nt_range  = nint(option%t_range   / option%dt)
-      !option%nt_extend = nint(option%t_extend  / option%dt)
-      !option%nt_tcfout = nint(option%dt_tcfout / option%dt) 
       option%nt_range  = nint(option%t_range   / option%dt_out)
       option%nt_extend = nint(option%t_extend  / option%dt_out)
       option%nt_tcfout = nint(option%dt_tcfout / option%dt_out) 
@@ -680,16 +664,6 @@ module mod_ctrl
       write(iw,'("nt_sparse            = ", i0)')     option%nt_sparse
       write(iw,'("nt_tcfout            = ", i0)')     option%nt_tcfout
 
-      allocate(timegrid%val(0:option%nt_range)) 
-      allocate(timegrid%ind(0:option%nt_range))
-
-      timegrid%ng = option%nt_range
-
-      do it = 0, option%nt_range
-        timegrid%ind(it) = option%nt_sparse * it
-        timegrid%val(it) = option%dt_out    * it
-      end do 
-      
       ! Check
       !
       if (nmol == NotSpecified) then
@@ -746,12 +720,6 @@ module mod_ctrl
       if (check_cumulative) i = i + 1
 
       if (i == 1) then
-        !if (.not. use_perturbed_traj) then
-        !  write(iw,'("Read_Ctrl_Option> Error.")')
-        !  write(iw,'("use_perturbed_traj should be turned on when &
-        !             &check_senserr, check_blockave, and check_cumulative is true.")')
-        !  stop
-        !end if
       else if (i > 1) then
          write(iw,'("Read_Ctrl_Option> Error.")')
          write(iw,'("check_blockave, check_senserr, and check_cumulative &
@@ -786,17 +754,9 @@ module mod_ctrl
 
       if (use_rsto_Rij) then
         if (option%input_type == InputTypeHistogram) then
-          !write(iw,'("Read_Ctrl_Option> Warning.")')
-          !write(iw,'("use_rsto_Rij = .true. is effective only if input_type = TIMESERIES.")')
-          !write(iw,'(">> changed to use_rsto_Rij = .false.")')
           option%use_rsto_Rij = .false.
         end if
 
-        !if (.not. option%use_perturbed_traj) then
-        !  write(iw,'("Read_Ctrl_Option> Error.")')
-        !  write(iw,'("use_rsto_Rij = .true. should  be used with use_perturbed_traj = .true.")')
-        !  stop
-        !end if 
       end if
 
       ! Memory allocation
@@ -825,8 +785,7 @@ module mod_ctrl
 
       ! Dummy
       !
-      integer :: istate, jstate, idm, imm, ierr
-      integer :: init
+      integer :: istate, idm, imm, ierr
 
 
       ! Setup
@@ -917,7 +876,7 @@ module mod_ctrl
 
       ! Dummy
       !
-      integer :: istate, jstate, idm, iset, imm, ierr
+      integer :: ierr
       integer :: is, js
 
 
