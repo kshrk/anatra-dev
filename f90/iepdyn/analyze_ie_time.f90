@@ -1,5 +1,5 @@
 !=======================================================================
-module mod_analyze_reacdyn
+module mod_analyze_ie_time
 !=======================================================================
 !$ use omp_lib
   use mod_util
@@ -13,7 +13,7 @@ module mod_analyze_reacdyn
   contains
 
 !-----------------------------------------------------------------------
-    subroutine reacdyn_tcf(output, option, boundary, f)
+    subroutine solve_ie_time_evolution(output, option, boundary, f)
 !-----------------------------------------------------------------------
       implicit none
 
@@ -125,7 +125,7 @@ module mod_analyze_reacdyn
 
       ! Construct kfr
       !
-      write(iw,'("ReacDyn_TCF> Construct K-matrix")')
+      write(iw,'("Solve_IE_Time_Evolution> Construct K-matrix")')
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
         is1 = boundary%b2p(1, ib)
@@ -371,7 +371,7 @@ module mod_analyze_reacdyn
       deallocate(Pi, Qij)
       deallocate(Qint, Mfinal)
       
-    end subroutine reacdyn_tcf 
+    end subroutine solve_ie_time_evolution 
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
@@ -396,5 +396,5 @@ module mod_analyze_reacdyn
     end function truncate_tiny_val
 !-----------------------------------------------------------------------
 
-end module mod_analyze_reacdyn
+end module mod_analyze_ie_time
 !=======================================================================

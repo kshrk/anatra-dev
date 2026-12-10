@@ -16,8 +16,8 @@ module mod_analyze
   use mod_analyze_p0
   use mod_analyze_alias
   use mod_analyze_fjio
-  use mod_analyze_pint
-  use mod_analyze_reacdyn
+  use mod_analyze_tinf
+  use mod_analyze_ie_time
   implicit none
 
   private
@@ -51,10 +51,11 @@ module mod_analyze
       !
       type(s_func)     :: f
       type(s_inpcond)  :: ic
-      type(s_boundary) :: boundary
+      type(s_boundary) :: b
       type(s_fwrk)     :: fwrk
       type(s_infprop)  :: ip
-      integer          :: iseed, mode
+      type(s_pintprop) :: pp
+      integer          :: iseed
       logical          :: is_gen
 
       ! Arrays
@@ -73,7 +74,7 @@ module mod_analyze
 
       ! Calculate Kernels
       !
-      call calc_kernels(input, output, option, ic, boundary, f, fwrk, &
+      call calc_kernels(input, output, option, ic, b, f, fwrk, &
                         set_boundary = .true., verbose = .true.)
 
       ! Determine weights of trajectory groups
@@ -81,17 +82,17 @@ module mod_analyze
       !
       if (option%use_weight_for_Kijk) then
 
-        call calc_biased_kernels(output, option, ic, boundary, fwrk, &
+        call calc_biased_kernels(output, option, ic, b, fwrk, &
                                  verbose = .false.)
 
         if (option%update_weight) then
-          call iterate_weights(output, option, ic, boundary, f, fwrk, ip, Sjk, &
+          call iterate_weights(output, option, ic, b, f, fwrk, ip, Sjk, &
                                verbose = .true.)
         end if
 
         ! Re-calculate weighted kernels to remove boundary cond.
         !
-        call finalize_weighted_kernels(output, option, boundary, f, fwrk, Sjk)
+        call finalize_weighted_kernels(output, option, b, f, fwrk, Sjk)
 
         ! Remove temporary files of trajectory-group kernels
         !
@@ -109,36 +110,38 @@ module mod_analyze
       ! Note: nstate is changed to nstate + nalias in the following routine
       !
       if (option%nalias > 0) then
-        call add_aliased_states(option, boundary, f, fwrk) 
+        call add_aliased_states(option, b, f, fwrk) 
       end if
 
       ! Write functions involved in the integral equations (IEs) as inputs
       !
-      call write_IEfunc(output, option, boundary, f)
+      call write_IEfunc(output, option, b, f)
 
       ! Setup boundary conditions and constant Qij
       !
-      call setup_boundary_cond(option, boundary, f)
-      call setup_constant_Qij (option, boundary)
+      call setup_boundary_cond(option, b, f)
+      call setup_constant_Qij (option, b)
 
       ! Evaluate steady-state or time-integrated properties
       ! (calc_Steady has priority if both are specified)
       !
-      mode = SolveNone
-      if (option%calc_Pint)   mode = SolvePint
-      if (option%calc_Steady) mode = SolveSteady
-
-      call reacdyn_pint(output, option, boundary, f, ip, mode, write_steady = .true.)
+      if (option%calc_Steady) then
+        call solve_steady_state(option, b, f, ip)
+        call write_steady(trim(output%fhead)//'.steady', option, ip)
+      else if (option%calc_Pint) then
+        call solve_time_integral(option, b, f, pp)
+        call write_pint_result(output, option, pp, '')
+      end if
 
       ! Conduct Cumulative analysis 
       ! (if check_cumulative = .true.)
       !
-      call calc_cumulative(input, output, option, boundary, ic, fwrk)
+      call calc_cumulative(input, output, option, b, ic, fwrk)
 
-      ! Extend timescale of Pj by solving IEs
-      ! (if extrapolate = .true.)
+      ! Time evolution of Pj and Qij on an extended time scale
+      ! by solving IEs (if extrapolate = .true.)
       !
-      call reacdyn_tcf(output, option, boundary, f)
+      call solve_ie_time_evolution(output, option, b, f)
 
     end subroutine analyze
 !-----------------------------------------------------------------------
@@ -192,8 +195,7 @@ module mod_analyze
           call update_patch_weighted_kernels(output, option, ic, b, f, fwrk, ip, Sjk)
           fbc = f
           call setup_boundary_cond(option, b, fbc)
-          call reacdyn_pint       (output, option, b, fbc, ip, SolveSteady, &
-                                   write_steady = .false.)
+          call solve_steady_state       (option, b, fbc, ip)
 
         else
 
@@ -201,8 +203,7 @@ module mod_analyze
           call calc_Mjk_from_Kijk   (option, b, f)
           if (verbose) call check_Kijk(option, b, f)
           call setup_boundary_cond  (option, b, f)
-          call reacdyn_pint         (output, option, b, f, ip, SolveSteady, &
-                                     write_steady = .false.)
+          call solve_steady_state         (option, b, f, ip)
 
         end if
 
@@ -257,8 +258,7 @@ module mod_analyze
         call calc_patch_kernels (istate, output, option, b, fpatch)
         call calc_Mjk_from_Kijk (option, b, fpatch)
         call setup_boundary_cond(option, b, fpatch)
-        call reacdyn_pint       (output, option, b, fpatch, ip, SolveSteady, &
-                                 write_steady = .false.)
+        call solve_steady_state       (option, b, fpatch, ip)
         Sjk(:, istate) = ip%Sjk(:)
 
       end do
@@ -303,22 +303,22 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_IEfunc(output, option, boundary, f) 
+    subroutine write_IEfunc(output, option, b, f) 
 !-----------------------------------------------------------------------
       implicit none
       
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option 
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
 
       write(iw,*)
       write(iw,'("Analyze> Write functions involved in IEs")')
-      call write_Rij   (output, option, boundary, f)
+      call write_Rij   (output, option, b, f)
       call write_P0    (output, option, f)
-      call write_Kijk  (output, option, boundary, f)
-      call write_Mjk   (output, option, boundary, f)
+      call write_Kijk  (output, option, b, f)
+      call write_Mjk   (output, option, b, f)
       write(iw,'(">> Done")')
 
 !
@@ -326,12 +326,12 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine setup_constant_Qij(option, boundary) 
+    subroutine setup_constant_Qij(option, b) 
 !-----------------------------------------------------------------------
       implicit none
       
       type(s_option),   intent(in)    :: option 
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
 
       ! I/O
       !
@@ -355,16 +355,16 @@ module mod_analyze
 
       ! Setup
       !
-      nb = boundary%nboundary
+      nb = b%nboundary
 
       ! Allocate
       !
-      if (.not. allocated(boundary%is_cQij)) then
-        allocate(boundary%is_cQij(-nb:nb))
-        allocate(boundary%cQij(-nb:nb))
+      if (.not. allocated(b%is_cQij)) then
+        allocate(b%is_cQij(-nb:nb))
+        allocate(b%cQij(-nb:nb))
       end if
-      boundary%is_cQij = .false.
-      boundary%cQij    = 0.0d0
+      b%is_cQij = .false.
+      b%cQij    = 0.0d0
 
       ! Read
       !
@@ -375,17 +375,17 @@ module mod_analyze
         if (line(1:1) == "#") cycle
         read(line, *) is, js, val
 
-        ib = boundary%p2b(is, js)
+        ib = b%p2b(is, js)
         if (ib == 0) then
           write(iw,'("Setup_Constant_Qij> Error.")')
           write(iw,'("Constant-Qij value at unconnected (i, j) &
                      &has been detected")')
           stop
         end if
-        boundary%is_cQij(ib) = .true.
-        boundary%cQij(ib)    = val
+        b%is_cQij(ib) = .true.
+        b%cQij(ib)    = val
 
-        write(iw,'(i5,2x,i5,2x,e15.7)') is, js, boundary%cQij(ib)
+        write(iw,'(i5,2x,i5,2x,e15.7)') is, js, b%cQij(ib)
       end do
 
  100  close(io)
@@ -396,7 +396,7 @@ module mod_analyze
 
 
 !-----------------------------------------------------------------------
-    subroutine calc_cumulative(input, output, option, boundary, ic, fwrk) 
+    subroutine calc_cumulative(input, output, option, b, ic, fwrk) 
 !-----------------------------------------------------------------------
 !
 !  Cumulative analysis: the steady-state (calc_Steady) or
@@ -411,19 +411,16 @@ module mod_analyze
       type(s_input),    intent(in)    :: input 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_inpcond),  intent(inout) :: ic 
       type(s_fwrk),     intent(inout) :: fwrk 
 
-      ! I/O
-      !
-      character(len=MaxChar) :: fname
-
       ! Local
       !
-      type(s_option) :: opt
-      type(s_func)   :: fs
-      integer        :: mode
+      type(s_option)   :: opt
+      type(s_func)     :: fs
+      type(s_pintprop) :: pp
+      character(len=8) :: suffix
       real(8), allocatable :: Sjk(:, :)
 
       ! Dummy
@@ -457,35 +454,31 @@ module mod_analyze
 
         ! Calculate Kernels from the files in this block
         !
-        call calc_kernels(input, output, opt, ic, boundary, fs, fwrk, &
+        call calc_kernels(input, output, opt, ic, b, fs, fwrk, &
                           set_boundary = .false., verbose = .false.)
 
         if (opt%use_weight_for_Kijk) then
           if (iblock == 1) then
-            call calc_biased_kernels(output, opt, ic, boundary, fwrk, &
+            call calc_biased_kernels(output, opt, ic, b, fwrk, &
                                      verbose = .false.)
           else
-            call calc_biased_kernels(output, opt, ic, boundary, fwrk, &
+            call calc_biased_kernels(output, opt, ic, b, fwrk, &
                                      is_errex = opt%is_errex, verbose = .false.)
           end if
 
           if (opt%update_weight) then
-            call iterate_weights(output, opt, ic, boundary, fs, fwrk, ipse(iblock), &
+            call iterate_weights(output, opt, ic, b, fs, fwrk, ipse(iblock), &
                                  Sjk, verbose = .false.)
           end if
 
-          call finalize_weighted_kernels(output, opt, boundary, fs, fwrk, Sjk)
+          call finalize_weighted_kernels(output, opt, b, fs, fwrk, Sjk)
 
         end if
 
         ! Solve steady-state or time-integrated problem
         ! (calc_Pint has priority if both are specified)
         !
-        mode = SolveNone
-        if (opt%calc_Steady) mode = SolveSteady
-        if (opt%calc_Pint)   mode = SolvePint
-
-        if (mode == SolvePint) then
+        if (opt%calc_Pint) then
 
           ! Dissociation states are not reflecting
           !
@@ -500,30 +493,117 @@ module mod_analyze
 
           call normalize_Rij       (opt, fs)
           call running_integral_Rij(opt, fs)
-          call calc_P0_from_Rij    (opt, boundary, fs)
+          call calc_P0_from_Rij    (opt, b, fs)
 
         end if
 
         ! Setup Boundary conditions
         !
-        call setup_boundary_cond(opt, boundary, fs)
+        call setup_boundary_cond(opt, b, fs)
 
-        ! Calculate steady-state properties
+        ! Calculate time-integrated or steady-state properties
         !
-        if (mode == SolveSteady) then
-          write(fname,'(a,".steady.",i4.4)') trim(output%fhead), iblock
-        else if (mode == SolvePint) then
-          write(fname,'(a,".int.",i4.4)')    trim(output%fhead), iblock
+        write(suffix,'(".",i4.4)') iblock
+        if (opt%calc_Pint) then
+          call solve_time_integral(opt, b, fs, pp)
+          call write_pint_result(output, opt, pp, trim(suffix))
+        else if (opt%calc_Steady) then
+          call solve_steady_state(opt, b, fs, ipse(iblock))
+          call write_steady(trim(output%fhead)//'.steady'//trim(suffix), opt, ipse(iblock))
         end if
-
-        call reacdyn_pint(output, opt, boundary, fs, ipse(iblock), mode, &
-                          write_steady = .true., fname_out = fname)
 
       end do 
 
       if (option%use_weight_for_Kijk) call delete_fj_bin(output, option)
 
     end subroutine calc_cumulative
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine write_pint_result(output, option, pp, suffix)
+!-----------------------------------------------------------------------
+!
+!  <fhead>.int<suffix> (and <fhead>.qint<suffix> if init_type = Q)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_output),   intent(in) :: output
+      type(s_option),   intent(in) :: option
+      type(s_pintprop), intent(in) :: pp
+      character(*),     intent(in) :: suffix
+
+
+      if (option%init_type == InitTypeQ) then
+        call write_pint(trim(output%fhead)//'.int'//suffix, option, pp, &
+                        fname_qint = trim(output%fhead)//'.qint'//suffix)
+      else
+        call write_pint(trim(output%fhead)//'.int'//suffix, option, pp)
+      end if
+
+    end subroutine write_pint_result
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine update_weight(option, ip, make_init, verbose)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option),    intent(inout) :: option
+      type(s_infprop),   intent(inout) :: ip
+      logical, optional, intent(in)    :: make_init
+      logical, optional, intent(in)    :: verbose
+
+      ! Local
+      !
+      integer :: nstate
+      real(8) :: wsum
+      logical :: mi, vb
+
+      ! Dummy
+      !
+      integer :: is
+
+
+      ! Setup
+      !
+      nstate = option%nstate
+
+      vb = .true.
+      if (present(verbose)) then
+        vb = verbose
+      end if
+
+      ! Update 
+      !
+      mi = .false.
+      if (present(make_init)) then
+        mi = make_init
+      end if
+
+      if (mi) then
+        wsum = 0.0d0
+        do is = 1, nstate
+          if (option%is_initial(is)) then
+            wsum = wsum + ip%prob(is)
+          else
+            ip%prob(is) = 0.0d0
+          end if 
+        end do
+        option%state_weight(:) = ip%prob(:) / wsum
+      else
+        wsum                   = sum(ip%prob(:))
+        option%state_weight(:) = ip%prob(:) / wsum
+      end if
+
+      if (vb) then
+        write(iw,'("[ updated weights ]")')
+        do is = 1, nstate
+          write(iw,'(i5,2x,f20.10)') is, option%state_weight(is)
+        end do
+      end if
+
+    end subroutine update_weight
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------

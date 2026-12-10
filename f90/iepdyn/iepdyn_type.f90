@@ -9,12 +9,6 @@ module mod_iepdyn_type
   integer, parameter :: UseForAnyState    = -1
   integer, parameter :: UseForInsideState = -2 
 
-  ! Type of the linear problem solved in reacdyn_pint
-  !
-  integer, parameter :: SolveNone   = 0
-  integer, parameter :: SolveSteady = 1  ! steady state (equilibrium weights)
-  integer, parameter :: SolvePint   = 2  ! time-integrated populations
-
   ! Structures
   !
   type :: s_state
@@ -59,12 +53,24 @@ module mod_iepdyn_type
     real(8), allocatable :: h(:, :)
   end type s_fwrk
 
+  ! Steady-state properties (solve_steady_state)
+  !
   type :: s_infprop
-    real(8), allocatable :: prob(:)
-    real(8), allocatable :: fe(:)
-    real(8), allocatable :: fe_pair(:, :)
-    real(8), allocatable :: Sjk(:)
+    real(8), allocatable :: prob(:)     ! populations
+    real(8), allocatable :: fe(:)       ! free energies
+    real(8), allocatable :: Sjk(:)      ! flux through each boundary
+    integer, allocatable :: pair(:, :)  ! (from, to) of each component
+    real(8), allocatable :: Qinf(:)
   end type s_infprop
+
+  ! Time-integrated properties (solve_time_integral)
+  !
+  type :: s_pintprop
+    real(8)              :: psum        ! sum of Pint over initial states
+    real(8), allocatable :: Pint(:)
+    integer, allocatable :: pair(:, :)
+    real(8), allocatable :: Qint(:)
+  end type s_pintprop
 
   type :: s_inpcond
     integer                             :: nfile

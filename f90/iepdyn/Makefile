@@ -24,8 +24,8 @@ OBJ=$(LIB)/util.f90      \
     $(HOME)/analyze_Kijk.f90       \
     $(HOME)/analyze_Mij.f90        \
     $(HOME)/analyze_P0.f90         \
-    $(HOME)/analyze_pint.f90       \
-    $(HOME)/analyze_reacdyn.f90    \
+    $(HOME)/analyze_tinf.f90       \
+    $(HOME)/analyze_ie_time.f90    \
     $(HOME)/analyze_boundary.f90   \
     $(HOME)/analyze_alias.f90      \
     $(HOME)/analyze_kernel.f90     \
