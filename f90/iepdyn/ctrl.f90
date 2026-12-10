@@ -59,8 +59,6 @@ module mod_ctrl
     logical :: calc_Pint               = .false.
     logical :: calc_Steady             = .false.
     logical :: check_Kijk              = .false.
-    logical :: check_senserr           = .false.
-    logical :: check_blockave          = .false.
     logical :: check_cumulative        = .false.
     logical :: calc_Kijk_specific_init = .false.
     logical :: update_weight           = .true.
@@ -86,7 +84,6 @@ module mod_ctrl
     integer :: unperturbed_id                     = NotSpecified
     integer :: Kijk_init_ids          (MaxStates) = NotSpecified  
     integer :: nkmax                              = 1000
-    integer :: nblock                             = 5
     integer :: ncum                               = 10
     integer :: smooth_order                       = 5
     integer :: niter_for_weight                   = 10
@@ -220,8 +217,6 @@ module mod_ctrl
       logical :: calc_Pint               = .false.
       logical :: calc_Steady             = .false.
       logical :: check_Kijk              = .false.
-      logical :: check_senserr           = .false.
-      logical :: check_blockave          = .false.
       logical :: check_cumulative        = .false.
       logical :: calc_Kijk_specific_init = .false.
       logical :: update_weight           = .true.
@@ -249,7 +244,6 @@ module mod_ctrl
       integer :: unperturbed_id                     = NotSpecified
       integer :: Kijk_init_ids          (MaxStates) = NotSpecified
       integer :: nkmax                              = 1000
-      integer :: nblock                             = 5
       integer :: ncum                               = 10
       integer :: smooth_order                       = 5
       integer :: niter_for_weight                   = 10
@@ -290,8 +284,6 @@ module mod_ctrl
         output_Rij,                 &
         extrapolate,                &
         check_Kijk,                 &
-        check_senserr,              &
-        check_blockave,             &
         check_cumulative,           &
         calc_Kijk_specific_init,    &
         update_weight,              &
@@ -319,7 +311,6 @@ module mod_ctrl
         unperturbed_id,             &
         Kijk_init_ids,              &
         nkmax,                      &
-        nblock,                     &
         ncum,                       &
         smooth_order,               &
         niter_for_weight,           &
@@ -353,8 +344,6 @@ module mod_ctrl
       write(iw,'("output_Kijk          = ", a)')   get_tof(output_Kijk)
       write(iw,'("output_Rij           = ", a)')   get_tof(output_Rij)
       write(iw,'("check_Kijk           = ", a)')   get_tof(check_Kijk)
-      write(iw,'("check_senserr        = ", a)')   get_tof(check_senserr)
-      write(iw,'("check_blockave       = ", a)')   get_tof(check_blockave)
       write(iw,'("calc_Kijk_specific_init = ", a)') get_tof(calc_Kijk_specific_init)
       write(iw,'("calc_Pint            = ", a)')   get_tof(calc_Pint)
       write(iw,'("calc_Steady          = ", a)')   get_tof(calc_Steady)
@@ -366,7 +355,6 @@ module mod_ctrl
       write(iw,'("ndim                 = ", i0)')     ndim
       write(iw,'("nstate               = ", i0)')     nstate
       write(iw,'("temperature          = ", f20.10)') temperature
-      write(iw,'("nblock               = ", i0)')     nblock
       write(iw,'("smooth_order         = ", i0)')     smooth_order
       write(iw,'("niter_for_weight     = ", i0)')     niter_for_weight
       write(iw,'("max_visit_boundaries = ", i0)')     max_visit_boundaries 
@@ -568,8 +556,6 @@ module mod_ctrl
       option%output_Rij              = output_Rij
       option%extrapolate             = extrapolate
       option%check_Kijk              = check_Kijk
-      option%check_senserr           = check_senserr
-      option%check_blockave          = check_blockave
       option%check_cumulative        = check_cumulative
       option%calc_Kijk_specific_init = calc_Kijk_specific_init
       option%update_weight           = update_weight
@@ -607,7 +593,6 @@ module mod_ctrl
 
       option%unperturbed_id          = unperturbed_id
       option%nkmax                   = nkmax
-      option%nblock                  = nblock
       option%ncum                    = ncum
       option%smooth_order            = smooth_order
       option%niter_for_weight        = niter_for_weight
@@ -706,25 +691,11 @@ module mod_ctrl
       end if
 
       if (output_histogram) then
-        if (check_senserr .or. check_blockave .or. check_cumulative) then
+        if (check_cumulative) then
           write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("output_histogram should be turned off when&
-                    & check_senserr, check_blockave, or check_cumulative is true")')
+          write(iw,'("output_histogram should be turned off when check_cumulative is true")')
           stop
         end if
-      end if
-
-      i = 0
-      if (check_senserr)    i = i + 1
-      if (check_blockave)   i = i + 1
-      if (check_cumulative) i = i + 1
-
-      if (i == 1) then
-      else if (i > 1) then
-         write(iw,'("Read_Ctrl_Option> Error.")')
-         write(iw,'("check_blockave, check_senserr, and check_cumulative &
-                    &can not be performed at the same time")')
-         stop
       end if
 
       if (check_cumulative) then

@@ -70,7 +70,6 @@ module mod_analyze
     integer,                allocatable :: unperturbed_ids(:)
     integer,                allocatable :: use_for_Rij(:)
     integer,                allocatable :: nfile_each_state(:)
-    integer,                allocatable :: nfile_to_be_read(:)
     integer,                allocatable :: nlen_each_traj(:)
     integer,                allocatable :: ista(:)
     integer,                allocatable :: iend(:)
@@ -288,20 +287,11 @@ module mod_analyze
       call reacdyn_pint(output, option, boundary, f, ip, write_steady = .true.)
       option%calc_Pint = calc_Pint
 
-      ! Calculate Block-Average of steady-state properties
-      ! (if check_blockave = .true.)
-      !
-      call calc_blockave(input, output, option, boundary, ic, fwrk)
-
       ! Conduct Cumulative analysis 
       ! (if check_cumulative = .true.)
       !
       call calc_cumulative(input, output, option, boundary, ic, fwrk)
 
-      ! Conduct Sensitivity-Error analysis
-      ! (if check_senserr = .true.)
-      !
-      call calc_senserr(input, output, option, boundary, ip, ic, fwrk)
 
 
       ! Extend timescale of Pj by solving IEs
@@ -401,7 +391,6 @@ module mod_analyze
       ! Get # of files for each unperturbed state
       !
       allocate(ic%nfile_each_state(nstate))
-      allocate(ic%nfile_to_be_read(nstate))
       allocate(ic%ista(nstate), ic%iend(nstate))
       allocate(ic%nlen_each_traj(nstate))
 
@@ -412,13 +401,7 @@ module mod_analyze
         ic%nfile_each_state(is) = ic%nfile_each_state(is) + 1
       end do
 
-      ! Initial setting (will not be changed if check_senserr = .false.)
-      !
-      do is = 1, nstate
-        ic%nfile_to_be_read(is) = ic%nfile_each_state(is)  
-      end do
-
-      ! Initial setting (will not be changed if check_blockave = .false.)
+      ! Initial setting (will not be changed if check_cumulative = .false.)
       !
       do is = 1, nstate
         ic%ista(is) = 1
@@ -533,96 +516,6 @@ module mod_analyze
       write(iw,'(">> Done")')
 !
     end subroutine setup_constant_Qij
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine calc_blockave(input, output, option, boundary, ic, fwrk) 
-!-----------------------------------------------------------------------
-      implicit none
-     
-      type(s_input),    intent(in)    :: input 
-      type(s_output),   intent(in)    :: output
-      type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
-      type(s_inpcond),  intent(inout) :: ic 
-      type(s_fwrk),     intent(inout) :: fwrk 
-
-      ! I/O
-      !
-      character(len=MaxChar) :: fname
-
-      ! Local
-      !
-      integer      :: nstate, block_size
-      type(s_func) :: fs
-
-      ! Dummy
-      !
-      integer :: is, iblock
-
-      ! Array
-      !
-      type(s_infprop), allocatable :: ipse(:)
-
-
-      if (.not. option%check_blockave) return
-
-      write(iw,*)
-      write(iw,'("Analyze> Start Block analysis of steady-state properties")')
-
-      ! Setup
-      !
-      nstate = option%nstate
-
-      ! Allocate
-      !
-      allocate(ipse(option%nblock))
-
-      do iblock = 1, option%nblock
-      
-        write(iw,'("Block ", i0)') iblock
-
-        ! Set Start and End trajectories 
-        !
-        write(iw,'("  File block")')
-        if (option%conv_check_type == ConvCheckTypeNumber) then
-          do is = 1, nstate
-            block_size  = ic%nfile_each_state(is) / option%nblock
-            ic%ista(is) = block_size * (iblock - 1) + 1
-            ic%iend(is) = block_size * iblock
-            write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
-          end do
-          write(iw,*)
-        else if (option%conv_check_type == ConvCheckTypeLength) then
-          do is = 1, nstate
-            ic%nlen_each_traj(is) = ic%nfile_each_state(is) / option%ntraj_each_state(is)
-            block_size            = ic%nlen_each_traj(is)   / option%ncum 
-            ic%ista(is)           = block_size * (iblock - 1) + 1 
-            ic%iend(is)           = block_size * iblock 
-            write(iw,'(2x,"State ", i5, " (trjectory length) : ", i0,2x,i0)') &
-              is, ic%ista(is), ic%iend(is) 
-          end do
-        end if
-
-        ! Calculate Kernels
-        !
-        call calc_kernels(input, output, option, ic, boundary, fs, fwrk, &
-                          set_boundary = .false., verbose = .false.)
-
-        ! Setup Boundary conditions
-        !
-        call set_reflection(option, boundary, fs) 
-        call set_product   (option, boundary, fs)
-
-        ! Calculate steady-state properties
-        !
-        write(fname,'(a,".steady.",i4.4)') trim(output%fhead), iblock
-        call reacdyn_pint(output, option, boundary, fs, ipse(iblock), &
-                          write_steady = .true., fname_out = fname)
-      end do 
-
-!
-    end subroutine calc_blockave 
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
@@ -848,119 +741,6 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_senserr(input, output, option, boundary, ip, ic, fwrk) 
-!-----------------------------------------------------------------------
-      implicit none
-     
-      type(s_input),    intent(in)    :: input 
-      type(s_output),   intent(in)    :: output
-      type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
-      type(s_infprop),  intent(inout) :: ip
-      type(s_inpcond),  intent(inout) :: ic 
-      type(s_fwrk),     intent(inout) :: fwrk 
-
-      ! I/O
-      !
-      integer                :: io
-      character(len=MaxChar) :: fname
-
-      ! Local
-      !
-      integer      :: nstate, nfepair
-      type(s_func) :: fs
-
-      ! Dummy
-      !
-      integer :: is, js, ks
-
-      ! Array
-      !
-      type(s_infprop), allocatable :: ipse(:)
-      real(8),         allocatable :: festdev(:)
-
-
-      if (.not. option%check_senserr) return
-
-      write(iw,*)
-      write(iw,'("Analyze> Start Sensitivity analysis of steady-state properties")')
-
-      ! Setup
-      !
-      nstate = option%nstate
-
-      ! Allocate
-      !
-      allocate(ipse(nstate))
-
-      do is = 1, nstate
-
-        allocate(ipse(is)%prob(nstate))
-        allocate(ipse(is)%fe(nstate))
-        allocate(ipse(is)%fe_pair(nstate, nstate))
-
-        ! Initialize
-        !
-        do js = 1, nstate
-          ic%nfile_to_be_read(js) = ic%nfile_each_state(js)
-        end do
-
-        ! Set # of files to be read for specific state
-        !
-        if (option%is_reflect(is) .or. option%is_product(is)) cycle
-        write(iw,'("Checking state ", i0)') is
-        
-        ic%nfile_to_be_read(is) = ic%nfile_to_be_read(is) * 0.5d0 
-
-        ! Calculate Kernels
-        !
-        call calc_kernels(input, output, option, ic, boundary, fs, fwrk, &
-                          set_boundary = .false., verbose = .false.)
-
-        ! Setup Boundary conditions
-        !
-        call set_reflection(option, boundary, fs) 
-        call set_product   (option, boundary, fs)
-
-        ! Calculate steady-state properties
-        !
-        call reacdyn_pint(output, option, boundary, fs, ipse(is), &
-                          write_steady = .false.)
-
-        if (option%calc_Steady) then
-
-          if (.not. allocated(festdev)) then
-            allocate(festdev(nstate))
-          end if
-
-          festdev(is) = 0.0d0
-          nfepair     = 0
-          do js = 1, nstate - 1
-            if (option%is_reflect(js) .or. option%is_product(js)) cycle 
-            do ks = js + 1, nstate
-              if (option%is_reflect(ks) .or. option%is_product(ks)) cycle
-              nfepair = nfepair + 1
-              festdev(is) = festdev(is) + (ipse(is)%fe_pair(ks, js) - ip%fe_pair(ks, js))**2
-            end do
-          end do
-          festdev(is) = sqrt(festdev(is)/dble(nfepair))
-        end if
-
-      end do
-
-      write(fname,'(a,".senserr")') trim(output%fhead)
-      call open_file(fname, io)
-      do is = 1, nstate
-        if (option%is_reflect(is) .or. option%is_product(is)) cycle
-        write(io,'(i5, f15.7)') is, festdev(is)
-      end do
-      close(io)
-      write(iw,'(">> Done")') 
-!
-    end subroutine calc_senserr
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
     subroutine get_state(option, cv, state) 
 !-----------------------------------------------------------------------
       implicit none
@@ -1156,21 +936,10 @@ module mod_analyze
 
         do ifile = 1, nfile
 
-          ! For sensitivity analysis
-          !    
-          if (option%is_funp_specified .and. option%check_senserr) then
-            id = ic%unperturbed_ids(ifile)
-            if (id > 0) then
-              ncount_traj(id) = ncount_traj(id) + 1
-              if (ncount_traj(id) > ic%nfile_to_be_read(id)) then
-                cycle
-              end if
-            end if
-          end if
 
-          ! For block average or cumulative analysis
+          ! For cumulative analysis
           !    
-          if (option%is_funp_specified .and. (option%check_blockave .or. option%check_cumulative)) then
+          if (option%is_funp_specified .and. option%check_cumulative) then
 
             if (option%conv_check_type == ConvCheckTypeNumber) then
               id = ic%unperturbed_ids(ifile)
@@ -1274,22 +1043,10 @@ module mod_analyze
 
           if (ifile <= ic%nkhist) then
 
-            ! For sensitivity analysis
-            !    
-            if (option%is_funp_specified .and. option%check_senserr) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
 
-                if (ncount_traj(id) > ic%nfile_to_be_read(id)) then
-                  cycle
-                end if
-              end if
-            end if
-
-            ! For block average or cumulative analysis
+            ! For cumulative analysis
             !    
-            if (option%is_funp_specified .and. (option%check_blockave .or. option%check_cumulative)) then
+            if (option%is_funp_specified .and. option%check_cumulative) then
               id = ic%unperturbed_ids(ifile)
               if (id > 0) then
                 ncount_traj(id) = ncount_traj(id) + 1
@@ -1508,24 +1265,10 @@ module mod_analyze
           id = ic%unperturbed_ids(ifile)
           if (istate /= id) cycle
 
-          ! For sensitivity analysis
-          !    
-          if (option%check_senserr) then
-            if (id > 0) then
-              ncount_traj(id) = ncount_traj(id) + 1
 
-              if (ncount_traj(id) > ic%nfile_to_be_read(id)) then
-                cycle
-              end if
-            else
-              write(iw,'("Error. unperturbed_ids should be >0 if use_weight_for_Kijk = .true.")')
-              stop
-            end if
-          end if
-
-          ! For block average or cumulative analysis
+          ! For cumulative analysis
           !    
-          if (option%check_blockave .or. option%check_cumulative) then
+          if (option%check_cumulative) then
             if (id > 0) then
               ncount_traj(id) = ncount_traj(id) + 1
               if (.not. option%is_errex(id)) then
