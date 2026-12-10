@@ -58,6 +58,7 @@ subroutine show_usage
     write(iw,'("&input_param")')
     write(iw,'(" fcv      = ""cvdata1"" ""cvdata2"" ! Time-series CV data")')
     write(iw,'(" flist_cv = ""list"" ! CV-file list (Either fcv or flist_cv should be specified)")')
+    write(iw,'(" f_unperturbed_id = ""funp"" ! unperturbed-state id of each file (1st column is used)")')
     write(iw,'("/")')
     write(iw,'("&output_param")')
     write(iw,'(" fhead         = ""output""  ! header of output file")')

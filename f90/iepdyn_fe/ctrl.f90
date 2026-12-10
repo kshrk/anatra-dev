@@ -31,17 +31,12 @@ module mod_ctrl
     logical :: use_radial           = .false.
     integer :: radcol               = 0
 
-    ! File names 
-    !
-    character(len=MaxChar) :: f_unperturbed_id = ''
-
     ! for free-energy calculation 
     !
     real(8)              :: temperature  = 298.0d0
 
     ! prepared after reading namelists
     !
-    logical              :: is_funp_specified = .false.
 
     real(8), allocatable :: state_def   (:, :, :)
     real(8), allocatable :: state_weight(:)
@@ -102,8 +97,6 @@ module mod_ctrl
       integer,          intent(in)  :: io
       type(s_option),   intent(out) :: option
 
-      character(len=MaxChar) :: f_unperturbed_id = ''
-
       integer :: nmol                 = NotSpecified
       integer :: ndim                 = NotSpecified
       integer :: nstate               = NotSpecified
@@ -121,7 +114,6 @@ module mod_ctrl
 
 
       namelist /option_param/       &
-        f_unperturbed_id,           &
         nmol,                       &
         ndim,                       &
         nstate,                     &
@@ -139,7 +131,6 @@ module mod_ctrl
       write(iw,*)
       write(iw,'(">> Option section parameters")')
 
-      write(iw,'("f_unperturbed_id     = ", a)')      trim(f_unperturbed_id)
       write(iw,'("nmol                 = ", i0)')     nmol
       write(iw,'("ndim                 = ", i0)')     ndim
       write(iw,'("nstate               = ", i0)')     nstate
@@ -183,12 +174,6 @@ module mod_ctrl
         end if
       end if
 
-      option%is_funp_specified = .false.
-      if (trim(f_unperturbed_id) /= '') then
-        option%is_funp_specified = .true.
-      end if
-
-      option%f_unperturbed_id     = f_unperturbed_id
       option%nmol                 = nmol
       option%ndim                 = ndim
       option%nstate               = nstate
@@ -327,6 +312,7 @@ module mod_ctrl
       do i = 1, input%ncv
         write(iw,'("fcv", 3x, i0, 3x, " = ", a)') i, trim(input%fcv(i)) 
       end do
+      write(iw,'("f_unperturbed_id = ", a)') trim(input%f_unperturbed_id)
 
 
     end subroutine show_input

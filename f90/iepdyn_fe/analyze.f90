@@ -84,7 +84,7 @@ module mod_analyze
         stop
       end if
 
-      if (.not. option%is_funp_specified) then
+      if (trim(input%f_unperturbed_id) == '') then
         write(iw,'("Analyze> Error.")')
         write(iw,'("f_unperturbed_id should be specified.")')
         stop
@@ -131,7 +131,7 @@ module mod_analyze
       !
       write(iw,*)
       write(iw,'("Analyze> Read f_unperturbed_id file")')
-      call read_f_unperturbed_id(option, nfile, unperturbed_ids)
+      call read_f_unperturbed_id(input, nfile, unperturbed_ids)
 
       do ifile = 1, nfile
         id = unperturbed_ids(ifile)
@@ -311,11 +311,11 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine read_f_unperturbed_id(option, nfile, unperturbed_ids)
+    subroutine read_f_unperturbed_id(input, nfile, unperturbed_ids)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_option), intent(in)    :: option
+      type(s_input),  intent(in)    :: input
       integer,        intent(in)    :: nfile
       integer,        intent(inout) :: unperturbed_ids(nfile)
 
@@ -333,7 +333,7 @@ module mod_analyze
       !
       unperturbed_ids = 0
 
-      call open_file(option%f_unperturbed_id, io, stat = 'old')
+      call open_file(input%f_unperturbed_id, io, stat = 'old')
       do ifile = 1, nfile
         read(io,*) unperturbed_ids(ifile)
       end do
