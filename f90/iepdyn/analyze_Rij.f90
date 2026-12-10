@@ -347,13 +347,13 @@ module mod_analyze_rij
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_Rij(output, option, boundary, f)
+    subroutine write_Rij(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in) :: output
       type(s_option),   intent(in) :: option
-      type(s_boundary), intent(in) :: boundary
+      type(s_boundary), intent(in) :: b
       type(s_func),     intent(in) :: f
 
       ! I/O
@@ -387,7 +387,7 @@ module mod_analyze_rij
       do js = 1, nstate
         if (option%is_initial(js)) then
           do is = 1, nstate
-            if (boundary%is_connected(is, js)) then
+            if (b%is_connected(is, js)) then
               write(io,'("# Col. ", i0, " Rij : ", i0, " - ", i0)') id + 1, is, js
               write(io,'("# Col. ", i0, " Int : ", i0, " - ", i0)') id + 2, is, js
               id = id + 2 
@@ -401,7 +401,7 @@ module mod_analyze_rij
         do js = 1, nstate
           if (option%is_initial(js)) then
             do is = 1, nstate
-              if (boundary%is_connected(is, js)) then
+              if (b%is_connected(is, js)) then
                 write(io,'(e15.7,2x)', advance = 'no') f%R   (istep, is, js) 
                 write(io,'(e15.7,2x)', advance = 'no') f%Rint(istep, is, js) 
               end if

@@ -85,13 +85,13 @@ module mod_analyze_boundary
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine get_state_connectivity(option, state, boundary)
+    subroutine get_state_connectivity(option, state, b)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
       type(s_state),    intent(in)    :: state 
-      type(s_boundary), intent(inout) :: boundary 
+      type(s_boundary), intent(inout) :: b
 
       ! Local
       !
@@ -109,9 +109,9 @@ module mod_analyze_boundary
       nstate = option%nstate
       nstep  = state%nstep
 
-      if (.not. allocated(boundary%is_connected)) then
-        allocate(boundary%is_connected(nstate, nstate))
-        boundary%is_connected = .false.
+      if (.not. allocated(b%is_connected)) then
+        allocate(b%is_connected(nstate, nstate))
+        b%is_connected = .false.
       end if
 
       do imol = 1, nmol
@@ -123,8 +123,8 @@ module mod_analyze_boundary
           end if
 
           if (snow /= sprev) then
-            boundary%is_connected(snow,  sprev) = .true. 
-            boundary%is_connected(sprev, snow)  = .true. 
+            b%is_connected(snow,  sprev) = .true. 
+            b%is_connected(sprev, snow)  = .true. 
           end if
 
           sprev = snow
@@ -136,13 +136,13 @@ module mod_analyze_boundary
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine get_state_connectivity_from_h(option, h, boundary)
+    subroutine get_state_connectivity_from_h(option, h, b)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option 
       real(8),          intent(in)    :: h(option%nstate, option%nstate)
-      type(s_boundary), intent(inout) :: boundary 
+      type(s_boundary), intent(inout) :: b
 
       ! Local
       !
@@ -157,16 +157,16 @@ module mod_analyze_boundary
       !
       nstate = option%nstate
 
-      if (.not. allocated(boundary%is_connected)) then
-        allocate(boundary%is_connected(nstate, nstate))
-        boundary%is_connected = .false.
+      if (.not. allocated(b%is_connected)) then
+        allocate(b%is_connected(nstate, nstate))
+        b%is_connected = .false.
       end if
 
       do ks = 1, nstate
         do js = 1, nstate
           if (h(js, ks) > 0.999d0) then
-            boundary%is_connected(js,  ks) = .true. 
-            boundary%is_connected(ks,  js) = .true. 
+            b%is_connected(js,  ks) = .true. 
+            b%is_connected(ks,  js) = .true. 
           end if
         end do 
       end do
@@ -175,12 +175,12 @@ module mod_analyze_boundary
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine show_state_connectivity(option, boundary)
+    subroutine show_state_connectivity(option, b)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in) :: option
-      type(s_boundary), intent(in) :: boundary 
+      type(s_boundary), intent(in) :: b
 
       ! Local
       !
@@ -198,7 +198,7 @@ module mod_analyze_boundary
 
       do js = 1, nstate - 1
         do is = js + 1, nstate
-          if (boundary%is_connected(is, js)) then
+          if (b%is_connected(is, js)) then
             write(iw,'(i0,2x,i0)') is, js
           end if
         end do 
@@ -208,12 +208,12 @@ module mod_analyze_boundary
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine define_boundary(option, boundary)
+    subroutine define_boundary(option, b)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary 
+      type(s_boundary), intent(inout) :: b
 
       ! Local
       !
@@ -228,79 +228,79 @@ module mod_analyze_boundary
       !
       nstate = option%nstate
 
-      if (.not. allocated(boundary%p2b)) then
-        allocate(boundary%p2b(nstate, nstate))
+      if (.not. allocated(b%p2b)) then
+        allocate(b%p2b(nstate, nstate))
       end if
 
-      boundary%p2b = 0
+      b%p2b = 0
       nboundary    = 0
       do js = 1, nstate - 1
         do is = js + 1, nstate
-          if (boundary%is_connected(is, js)) then
+          if (b%is_connected(is, js)) then
             nboundary            =  nboundary + 1
-            boundary%p2b(is, js) =  nboundary
-            boundary%p2b(js, is) = -nboundary
+            b%p2b(is, js) =  nboundary
+            b%p2b(js, is) = -nboundary
           end if
         end do
       end do
 
-      boundary%nboundary = nboundary
+      b%nboundary = nboundary
 
-      if (.not. allocated(boundary%b2p)) then
-        allocate(boundary%b2p(2, -nboundary:nboundary))
+      if (.not. allocated(b%b2p)) then
+        allocate(b%b2p(2, -nboundary:nboundary))
       end if
 
       nboundary    = 0
-      boundary%b2p = 0
+      b%b2p = 0
       do js = 1, nstate - 1
         do is = js + 1, nstate
-          if (boundary%is_connected(is, js)) then
+          if (b%is_connected(is, js)) then
             nboundary                   = nboundary + 1
-            boundary%b2p(1,  nboundary) = js
-            boundary%b2p(2,  nboundary) = is
-            boundary%b2p(1, -nboundary) = is
-            boundary%b2p(2, -nboundary) = js
+            b%b2p(1,  nboundary) = js
+            b%b2p(2,  nboundary) = is
+            b%b2p(1, -nboundary) = is
+            b%b2p(2, -nboundary) = js
           end if
         end do
       end do
 
       ! Setup influx_boundary
       !
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
-      if (.not. allocated(boundary%n_influx_boundary)) then
-        allocate(boundary%n_influx_boundary(nstate))
-        allocate(boundary%influx_boundary(2*nboundary, nstate))
+      if (.not. allocated(b%n_influx_boundary)) then
+        allocate(b%n_influx_boundary(nstate))
+        allocate(b%influx_boundary(2*nboundary, nstate))
       end if
 
       do is = 1, nstate
         ic = 0
         do ib = -nboundary, nboundary
           if (ib == 0) cycle
-          js = boundary%b2p(2, ib)
+          js = b%b2p(2, ib)
           if (js == is) then
             ic = ic + 1
-            boundary%influx_boundary(ic, is) = ib 
+            b%influx_boundary(ic, is) = ib 
           end if
         end do
-        boundary%n_influx_boundary(is) = ic
+        b%n_influx_boundary(is) = ic
       end do
 
     end subroutine define_boundary 
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine setup_boundary_cond(option, boundary, f) 
+    subroutine setup_boundary_cond(option, b, f) 
 !-----------------------------------------------------------------------
       implicit none
       
       type(s_option),   intent(in)    :: option 
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_func),     intent(inout) :: f 
 
 
-      call set_reflection(option, boundary, f) 
-      call set_product   (option, boundary, f)
+      call set_reflection(option, b, f) 
+      call set_product   (option, b, f)
     end subroutine setup_boundary_cond 
 !-----------------------------------------------------------------------
 

@@ -12,12 +12,12 @@ module mod_analyze_mij
   contains
 
 !-----------------------------------------------------------------------
-    subroutine calc_Mjk_from_Kijk(option, boundary, f)
+    subroutine calc_Mjk_from_Kijk(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
       ! Local
@@ -39,7 +39,7 @@ module mod_analyze_mij
       !
       nmol      = option%nmol
       nstate    = option%nstate
-      nboundary = boundary%nboundary 
+      nboundary = b%nboundary 
       nt_range  = option%nt_range
       nt_sparse = option%nt_sparse
       dt        = option%dt_out
@@ -71,11 +71,11 @@ module mod_analyze_mij
         do ib = -nboundary, nboundary
           if (ib == 0) cycle
 
-          is1 = boundary%b2p(1, ib)
-          is2 = boundary%b2p(2, ib)
+          is1 = b%b2p(1, ib)
+          is2 = b%b2p(2, ib)
 
           do js = 1, nstate
-            if (.not. boundary%is_connected(js, is2)) cycle
+            if (.not. b%is_connected(js, is2)) cycle
 
             if (istep > 0) then
               ksum(js, ib)   = ksum(js, ib) - dt * f%K(istep - 1, js, ib)
@@ -96,13 +96,13 @@ module mod_analyze_mij
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_Mjk(output, option, boundary, f)
+    subroutine write_Mjk(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f
 
       ! I/O
@@ -125,7 +125,7 @@ module mod_analyze_mij
       !
       nstate    = option%nstate
       nt_range  = option%nt_range
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
       write(fname, '(a,".Mij")') trim(output%fhead)
       call open_file(fname, io)
@@ -136,8 +136,8 @@ module mod_analyze_mij
         if (ib == 0) then
           cycle
         end if
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         write(io,'("# Col. ", i0, " Mij : ", i0, " <= ", i0, " < ", i0)') id + 1, is2, is2, is1
         id = id + 1 

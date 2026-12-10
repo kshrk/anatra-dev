@@ -17,12 +17,12 @@ module mod_analyze_alias
   contains
 
 !-------------------------------------------------------------------------------
-    subroutine add_aliased_states(option, boundary, f, fwrk)
+    subroutine add_aliased_states(option, b, f, fwrk)
 !-------------------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(inout) :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_func),     intent(inout) :: f
       type(s_fwrk),     intent(inout) :: fwrk
 
@@ -57,7 +57,7 @@ module mod_analyze_alias
 
       ! Backup
       !
-      is_connected_old = boundary%is_connected
+      is_connected_old = b%is_connected
       h_old            = fwrk%h
       R_old            = f%R
 
@@ -74,12 +74,12 @@ module mod_analyze_alias
 
       ! Append is_connected
       !
-      deallocate(boundary%is_connected)
-      allocate(boundary%is_connected(nstate, nstate))
+      deallocate(b%is_connected)
+      allocate(b%is_connected(nstate, nstate))
 
       do i = 1, nstate
         do j = 1, nstate
-          boundary%is_connected(i, j) = &
+          b%is_connected(i, j) = &
             is_connected_old(alias_of(i), alias_of(j))
         end do
       end do
@@ -87,7 +87,7 @@ module mod_analyze_alias
       ! Update nboundary and boundary information
       !
       option%nstate = nstate
-      call define_boundary(option, boundary)
+      call define_boundary(option, b)
 
       ! Append h
       !
@@ -128,9 +128,9 @@ module mod_analyze_alias
       ! Rebuild K, M, and hit_count
       !
       deallocate(f%K, f%M, f%hit_count)
-      call convert_Kijk_arrays(option, boundary, fwrk, f)
-      call normalize_Kijk(option, boundary, f, verbose = .false.)
-      call calc_Mjk_from_Kijk(option, boundary, f)
+      call convert_Kijk_arrays(option, b, fwrk, f)
+      call normalize_Kijk(option, b, f, verbose = .false.)
+      call calc_Mjk_from_Kijk(option, b, f)
 
       ! Append R
       !
@@ -148,7 +148,7 @@ module mod_analyze_alias
         end do
       end do
       call running_integral_Rij(option, f)
-      call calc_P0_from_Rij    (option, boundary, f)
+      call calc_P0_from_Rij    (option, b, f)
        
 
       ! Deallocate

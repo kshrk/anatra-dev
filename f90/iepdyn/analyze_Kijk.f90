@@ -322,12 +322,12 @@ module mod_analyze_kijk
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine convert_Kijk_arrays(option, boundary, fwrk, f)
+    subroutine convert_Kijk_arrays(option, b, fwrk, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_fwrk),     intent(inout) :: fwrk
       type(s_func),     intent(inout) :: f
 
@@ -342,7 +342,7 @@ module mod_analyze_kijk
       ! Setup
       !
       nstate    = option%nstate
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
       nt_range  = option%nt_range
 
       ! Allocate
@@ -359,14 +359,14 @@ module mod_analyze_kijk
       !
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
-        is1             = boundary%b2p(1, ib)
-        is2             = boundary%b2p(2, ib)
+        is1             = b%b2p(1, ib)
+        is2             = b%b2p(2, ib)
         f%hit_count(ib) = fwrk%h(is2, is1)
 
-        do inflx = 1, boundary%n_influx_boundary(is1)
-          jb   = boundary%influx_boundary(inflx, is1)
-          js1  = boundary%b2p(1, jb)
-          js2  = boundary%b2p(2, jb)
+        do inflx = 1, b%n_influx_boundary(is1)
+          jb   = b%influx_boundary(inflx, is1)
+          js1  = b%b2p(1, jb)
+          js2  = b%b2p(2, jb)
           ik   = fwrk%kmesh(is2, is1, js1)
           if (ik == 0) cycle
           f%K(:, is2, jb) = fwrk%K(:, ik)
@@ -377,12 +377,12 @@ module mod_analyze_kijk
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine normalize_Kijk(option, boundary, f, verbose)
+    subroutine normalize_Kijk(option, b, f, verbose)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),    intent(in)    :: option
-      type(s_boundary),  intent(in)    :: boundary
+      type(s_boundary),  intent(in)    :: b
       type(s_func),      intent(inout) :: f
       logical, optional, intent(in)    :: verbose 
 
@@ -404,7 +404,7 @@ module mod_analyze_kijk
       nstate    = option%nstate
       nt_range  = option%nt_range
       nstate    = option%nstate
-      nboundary = boundary%nboundary 
+      nboundary = b%nboundary 
       dt        = option%dt_out
 
       vb = .true.
@@ -418,8 +418,8 @@ module mod_analyze_kijk
           cycle
         end if
 
-        is1       = boundary%b2p(1, ib)
-        is2       = boundary%b2p(2, ib)
+        is1       = b%b2p(1, ib)
+        is2       = b%b2p(2, ib)
         state_sum = f%hit_count(ib)
 
         if (state_sum < 1.0d-10) then
@@ -439,8 +439,8 @@ module mod_analyze_kijk
             cycle
           end if
         
-          is1 = boundary%b2p(1, ib)
-          is2 = boundary%b2p(2, ib)
+          is1 = b%b2p(1, ib)
+          is2 = b%b2p(2, ib)
         
           write(iw,'(i5,i5," : ", f20.10)') is2, is1, f%hit_count(ib) 
         end do
@@ -452,13 +452,13 @@ module mod_analyze_kijk
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_Kijk(output, option, boundary, f)
+    subroutine write_Kijk(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(in)    :: f
 
       ! I/O
@@ -482,7 +482,7 @@ module mod_analyze_kijk
       !
       nstate    = option%nstate
       nt_range  = option%nt_range
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
 
       write(fname, '(a,".Kijk")') trim(output%fhead)
@@ -496,11 +496,11 @@ module mod_analyze_kijk
           cycle
         end if
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         do js = 1, nstate
-          if (boundary%is_connected(js, is2)) then
+          if (b%is_connected(js, is2)) then
             write(io,'(" # Col. ", i0, " Kijk : ", i0, " <= ", i0, " < ", i0)')  &
               id + 1, js, is2, is1
 
@@ -519,11 +519,11 @@ module mod_analyze_kijk
             cycle
           end if
 
-          is1 = boundary%b2p(1, ib)
-          is2 = boundary%b2p(2, ib)
+          is1 = b%b2p(1, ib)
+          is2 = b%b2p(2, ib)
 
           do js = 1, nstate
-            if (boundary%is_connected(js, is2)) then
+            if (b%is_connected(js, is2)) then
               write(io,'(e15.7,2x)', advance = 'no') f%K(istep, js, ib)
             end if 
           end do
@@ -536,12 +536,12 @@ module mod_analyze_kijk
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine check_Kijk(option, boundary, f)
+    subroutine check_Kijk(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
       ! Local
@@ -562,7 +562,7 @@ module mod_analyze_kijk
       nstate    = option%nstate
       nt_range  = option%nt_range
       nstate    = option%nstate
-      nboundary = boundary%nboundary 
+      nboundary = b%nboundary 
       dt        = option%dt_out
 
       do ib = -nboundary, nboundary
@@ -571,12 +571,12 @@ module mod_analyze_kijk
           cycle
         end if
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         state_sum = 0.0d0
         do js = 1, nstate
-          if (boundary%is_connected(js, is2)) then
+          if (b%is_connected(js, is2)) then
             state_sum = state_sum + time_integral(f%K(:, js, ib), dt)
           end if
         end do
@@ -588,11 +588,11 @@ module mod_analyze_kijk
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         do js = 1, nstate
-          if (boundary%is_connected(js, is2)) then
+          if (b%is_connected(js, is2)) then
             write(iw,'("Kint for ", i5, i5, i5," : ", f15.7)') &
                     js, is2, is1, time_integral(f%K(:, js, ib), dt)
           end if

@@ -12,12 +12,12 @@ module mod_analyze_bc
   contains
 
 !-----------------------------------------------------------------------
-    subroutine set_reflection(option, boundary, f)
+    subroutine set_reflection(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_func),     intent(inout) :: f
 
       ! Local
@@ -38,17 +38,17 @@ module mod_analyze_bc
       nt_range  = option%nt_range
       nt_extend = option%nt_extend
       dt        = option%dt_out
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
-      if (.not. allocated(boundary%conv_direc)) then
-        allocate(boundary%conv_direc(-nboundary:nboundary))
+      if (.not. allocated(b%conv_direc)) then
+        allocate(b%conv_direc(-nboundary:nboundary))
       end if
-      boundary%conv_direc = .false.
+      b%conv_direc = .false.
 
       do iref = 1, option%nreflect
         is = option%reflection_state_ids(iref)
         do js = 1, nstate
-          ib = boundary%p2b(is, js)
+          ib = b%p2b(is, js)
           if (ib == 0) cycle
 
           ! Erase transitions from reflection state
@@ -58,7 +58,7 @@ module mod_analyze_bc
 
           ! Invert directions
           !
-          boundary%conv_direc(ib) = .true.
+          b%conv_direc(ib) = .true.
 
         end do
         
@@ -68,12 +68,12 @@ module mod_analyze_bc
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
-    subroutine set_product(option, boundary, f)
+    subroutine set_product(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_func),     intent(inout) :: f
 
       ! Local
@@ -94,14 +94,14 @@ module mod_analyze_bc
       nt_range  = option%nt_range
       nt_extend = option%nt_extend
       dt        = option%dt_out
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
       do iprod = 1, option%nproduct
         is = option%product_state_ids(iprod)
 
         do js = 1, nstate
 
-          ib = boundary%p2b(is, js)
+          ib = b%p2b(is, js)
 
           if (ib == 0) cycle
 

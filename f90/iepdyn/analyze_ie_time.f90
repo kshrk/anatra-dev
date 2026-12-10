@@ -13,13 +13,13 @@ module mod_analyze_ie_time
   contains
 
 !-----------------------------------------------------------------------
-    subroutine solve_ie_time_evolution(output, option, boundary, f)
+    subroutine solve_ie_time_evolution(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f
 
       ! I/O
@@ -69,7 +69,7 @@ module mod_analyze_ie_time
       nt_extend = option%nt_extend
       nt_tcfout = option%nt_tcfout
       dt        = option%dt_out
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
       ! Allocate
       !
@@ -80,8 +80,8 @@ module mod_analyze_ie_time
 
         if (ib == 0) cycle
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         do js = 1, nstate
           do istep = 0, nt_range
@@ -128,11 +128,11 @@ module mod_analyze_ie_time
       write(iw,'("Solve_IE_Time_Evolution> Construct K-matrix")')
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
-        do inflx = 1, boundary%n_influx_boundary(is1)
-          jb    = boundary%influx_boundary(inflx, is1)
-          js    = boundary%b2p(1, jb)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
+        do inflx = 1, b%n_influx_boundary(is1)
+          jb    = b%influx_boundary(inflx, is1)
+          js    = b%b2p(1, jb)
           jstep = 0
           do istep = 0, nt_life
             if (f%K(istep, is2, jb) > 1.0d-10) then
@@ -203,18 +203,18 @@ module mod_analyze_ie_time
           if (ib == 0) cycle 
 
           if (option%use_reflection_state) then
-            if (boundary%conv_direc(-ib)) cycle
+            if (b%conv_direc(-ib)) cycle
           end if
 
           if (option%use_constant_Qij) then
-            if (boundary%is_cQij(ib)) then
-              Qij(it, ib) = boundary%cQij(ib)
+            if (b%is_cQij(ib)) then
+              Qij(it, ib) = b%cQij(ib)
               cycle
             end if
           end if
 
-          is1  = boundary%b2p(1, ib)
-          is2  = boundary%b2p(2, ib)
+          is1  = b%b2p(1, ib)
+          is2  = b%b2p(2, ib)
 
           if (istep <= nt_range .and. option%is_initial(is1)) then
             qval = qval + f%R(it, is2, is1)
@@ -223,7 +223,7 @@ module mod_analyze_ie_time
           if (istep == 0) then
             Qij(it, ib) = qval
             if (option%use_reflection_state) then
-              if (boundary%conv_direc(ib)) then
+              if (b%conv_direc(ib)) then
                 Qij(it, -ib) = Qij(it, ib)
                 Qij(it,  ib) = 0.0d0
               end if
@@ -231,10 +231,10 @@ module mod_analyze_ie_time
             cycle
           end if
 
-          do inflx = 1, boundary%n_influx_boundary(is1)
-            jb  = boundary%influx_boundary(inflx, is1)
-            js1 = boundary%b2p(1, jb)
-            js2 = boundary%b2p(2, jb)
+          do inflx = 1, b%n_influx_boundary(is1)
+            jb  = b%influx_boundary(inflx, is1)
+            js1 = b%b2p(1, jb)
+            js2 = b%b2p(2, jb)
 
             jsta = max(0, istep - nt_life)
             rval = 0.0d0
@@ -249,7 +249,7 @@ module mod_analyze_ie_time
           end do
           Qij(it, ib) = qval
           if (option%use_reflection_state) then
-            if (boundary%conv_direc(ib)) then
+            if (b%conv_direc(ib)) then
               Qij(it, -ib) = Qij(it, ib)
               Qij(it,  ib) = 0.0d0
             end if
@@ -274,8 +274,8 @@ module mod_analyze_ie_time
           !
           Pnew(is) = Pold(is)
 
-          do inflx = 1, boundary%n_influx_boundary(is)
-            ib       = boundary%influx_boundary(inflx, is)
+          do inflx = 1, b%n_influx_boundary(is)
+            ib       = b%influx_boundary(inflx, is)
             Pnew(is) = Pnew(is) + (Qij(it, ib) - Qij(it, -ib)) * dt
           end do
 
@@ -302,8 +302,8 @@ module mod_analyze_ie_time
           do ib = - nboundary, nboundary
             if (ib == 0) cycle
             jb  = jb + 1
-            is1 = boundary%b2p(1, ib)
-            is2 = boundary%b2p(2, ib) 
+            is1 = b%b2p(1, ib)
+            is2 = b%b2p(2, ib) 
             write(io_q, '("# Col. ", i0, " : ", i0, " <--- ", i0)') jb + 1, is2, is1 
           end do
         end if

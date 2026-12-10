@@ -12,12 +12,12 @@ module mod_analyze_p0
   contains
 
 !-----------------------------------------------------------------------
-    subroutine calc_P0_from_Rij(option, boundary, f)
+    subroutine calc_P0_from_Rij(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f
 
       ! Local
@@ -52,7 +52,7 @@ module mod_analyze_p0
         weight      = option%state_weight(is) 
         f%P0(:, is) = weight
         do js = 1, nstate
-          if (.not. boundary%is_connected(js, is)) cycle
+          if (.not. b%is_connected(js, is)) cycle
 
           do istep = 1, nt_range
             rsum(js, is)    = rsum(js, is) - dt * f%R(istep - 1, js, is)
