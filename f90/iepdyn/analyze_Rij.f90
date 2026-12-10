@@ -468,7 +468,7 @@ module mod_analyze_rij
       do istep = 0, nt_range
         val = f%R(istep, is, js)
         if (val >= 0.999d0) then
-          write(io, '(i5, 2x, i5, 2x, i10, 2x, f20.10)') is, js, istep, val
+          write(io, '(i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, istep, val
         end if
       end do 
       end do

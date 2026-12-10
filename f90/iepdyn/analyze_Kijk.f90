@@ -651,7 +651,7 @@ module mod_analyze_kijk
         if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         val = fwrk%h(js, ks)
         if (val >= 0.999d0) then
-          write(io, '("H", 2x, i5, 2x, i5, 2x, f20.10)') js, ks, val 
+          write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
         end if
       end do
       end do
@@ -665,7 +665,7 @@ module mod_analyze_kijk
         do istep = 0, nt_range
           val = fwrk%K(istep, ik) 
           if (val >= 1.0d-10) then
-            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, f20.10)') is, js, ks, istep, val
+            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, ks, istep, val
           end if
         end do 
       end do
@@ -691,7 +691,7 @@ module mod_analyze_kijk
         if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         val = fwrk%h(js, ks)
         if (val >= 0.999d0) then
-          write(io, '("H", 2x, i5, 2x, i5, 2x, f20.10)') js, ks, val 
+          write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
         end if
       end do
       end do
@@ -705,7 +705,7 @@ module mod_analyze_kijk
         do istep = 0, nt_range
           val = fwrk%K(istep, ik) 
           if (val >= 1.0d-10) then
-            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, f20.10)') is, js, ks, istep, val
+            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, ks, istep, val
           end if
         end do 
       end do
