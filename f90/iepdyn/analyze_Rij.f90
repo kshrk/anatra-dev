@@ -15,6 +15,18 @@ module mod_analyze_rij
 !-----------------------------------------------------------------------
     subroutine update_rsto_Rij(option, state, f)
 !-----------------------------------------------------------------------
+!
+!  R-function from randomly chosen starting points (stochastic sampling).
+!  For each molecule,
+!
+!   1. starting points : time steps in initial states
+!   2. selection       : by the unperturbed-state info
+!                        (is_selected_start)
+!   3. accumulation    : half of the selected points are chosen at
+!                        random and the time to leave the state is
+!                        histogrammed
+!
+!-----------------------------------------------------------------------
       implicit none
 
       type(s_option), intent(in)    :: option
@@ -23,91 +35,66 @@ module mod_analyze_rij
 
       ! Local
       !
-      integer :: nmol, nstep, nt_range, nt_sparse
-      integer :: nini, ninih
-      integer :: use_for_Rij
+      integer :: nstep, nt_sparse
+      integer :: nini
 
       ! Dummy 
       !
-      integer :: istep, jstep, ito, imol, iend
+      integer :: istep, jstep, ito, imol
       integer :: is, js, it_reac, it_diff
-      integer :: unp_id
-      real(8) :: dt
 
       ! Arrays
       !
       integer, allocatable :: init_set(:)
       integer, allocatable :: rand(:)
-      
 
 
       if (.not. (state%use_for_Rij == -1 .or. state%use_for_Rij == 1)) return
 
       ! Setup
       !
-      nmol        = option%nmol
-      nstep       = state%nstep
-      unp_id      = state%unperturbed_id
-      use_for_Rij = state%use_for_Rij
-      nt_range    = option%nt_range
-      nt_sparse   = option%nt_sparse
-      dt          = option%dt_out
+      nstep     = state%nstep
+      nt_sparse = option%nt_sparse
 
-      ! Allocate
-      !
-      if (.not. allocated(init_set)) then
-        allocate(init_set(nstep))
-        allocate(rand(nstep))
-      end if
+      allocate(init_set(nstep), rand(nstep))
 
-      do imol = 1, nmol
+      do imol = 1, option%nmol
 
-        nini     =  0
-        init_set = -1
-
-        ! Check state id at each time step
+        ! Starting points
         !
+        nini = 0
         do jstep = 1, nstep
           js = state%data(jstep, imol)
-          if ((js == unp_id .or. unp_id <= UseForAnyState) &
-            .and. option%is_initial(js)) then
-            nini           = nini + 1
-            init_set(nini) = jstep 
-          end if
+          if (.not. option%is_initial(js)) cycle
+          if (.not. is_selected_start(state%unperturbed_id, js)) cycle
+          nini           = nini + 1
+          init_set(nini) = jstep 
         end do
 
-        if (nini == 0) return
+        if (nini == 0) cycle
 
-        ! Generate random numbers
+        ! Random sampling of half of the starting points
         !
         call get_random_integer(nini, 1, nini, .true., rand(1:nini)) 
 
-        ! Generate histogram
-        !
-        ninih = nini * 0.5
-        do ito = 1, ninih
+        do ito = 1, int(nini * 0.5)
           jstep = init_set(rand(ito))
           if (jstep + nt_sparse > nstep) cycle
 
-          ! Search reaction time
+          ! Time to leave the state
           !
           js      = state%data(jstep, imol)
           it_reac = -1
-
-
           do istep = nt_sparse + jstep, nstep, nt_sparse
             is = state%data(istep, imol)
             if (is /= js) then
-              iend    = istep - nt_sparse
-              it_reac = iend  - jstep
+              it_reac = istep - nt_sparse - jstep
               exit 
             end if
           end do
 
-           
           do istep = 0, it_reac, nt_sparse
-            it_diff              = it_reac - istep
-            it_diff              = int(it_diff / dble(nt_sparse))
+            it_diff              = int((it_reac - istep) / dble(nt_sparse))
             f%R(it_diff, is, js) = f%R(it_diff, is, js) + 1.0d0 
           end do
 
@@ -115,6 +102,26 @@ module mod_analyze_rij
       end do
 
     end subroutine update_rsto_Rij
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function is_selected_start(unp_id, js)
+!-----------------------------------------------------------------------
+!
+!  A starting point in state js is used if the trajectory is not
+!  perturbed or js is the unperturbed state
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      logical             :: is_selected_start
+      integer, intent(in) :: unp_id
+      integer, intent(in) :: js
+
+
+      is_selected_start = unp_id <= UseForAnyState .or. js == unp_id
+
+    end function is_selected_start
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
@@ -128,26 +135,21 @@ module mod_analyze_rij
 
       ! Local
       !
-      integer :: nmol, nstep, nt_range, nt_sparse
+      integer :: nmol, nstep, nt_sparse
       integer :: use_for_Rij
 
       ! Dummy 
       !
       integer :: istep, imol
       integer :: is, js, it_reac, it_diff
-      integer :: unp_id
-      real(8) :: dt
 
 
       ! Setup
       !
       nmol        = option%nmol
       nstep       = state%nstep
-      unp_id      = state%unperturbed_id
       use_for_Rij = state%use_for_Rij
-      nt_range    = option%nt_range
       nt_sparse   = option%nt_sparse
-      dt          = option%dt_out
 
       do imol = 1, nmol
 
