@@ -83,7 +83,6 @@ module mod_ctrl
     integer :: alias_state_ids        (MaxStates) = NotSpecified
     integer :: unperturbed_id                     = NotSpecified
     integer :: Kijk_init_ids          (MaxStates) = NotSpecified  
-    integer :: nkmax                              = 1000
     integer :: ncum                               = 10
     integer :: smooth_order                       = 5
     integer :: niter_for_weight                   = 10
@@ -245,7 +244,7 @@ module mod_ctrl
       integer :: alias_state_ids        (MaxStates) = NotSpecified
       integer :: unperturbed_id                     = NotSpecified
       integer :: Kijk_init_ids          (MaxStates) = NotSpecified
-      integer :: nkmax                              = 1000
+      integer :: nkmax                              = 0    ! obsolete (ignored)
       integer :: ncum                               = 10
       integer :: smooth_order                       = 5
       integer :: niter_for_weight                   = 10
@@ -466,7 +465,6 @@ module mod_ctrl
       option%Kijk_init_ids           = Kijk_init_ids
 
       option%unperturbed_id          = unperturbed_id
-      option%nkmax                   = nkmax
       option%ncum                    = ncum
       option%smooth_order            = smooth_order
       option%niter_for_weight        = niter_for_weight

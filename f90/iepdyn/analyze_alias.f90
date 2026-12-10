@@ -115,8 +115,7 @@ module mod_analyze_alias
             ik = fwrk%kmesh(alias_of(i), alias_of(j), alias_of(k))
 
             if (ik /= 0) then
-              fwrk%nk  = fwrk%nk + 1
-              jk       = fwrk%nk
+              jk       = new_fwrk_column(fwrk)
 
               fwrk%kmesh(i, j, k) = jk
               fwrk%K(:, jk)       = fwrk%K(:, ik)

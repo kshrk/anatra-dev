@@ -270,18 +270,9 @@ module mod_analyze_kijk
 
       ik = fwrk%kmesh(is, js, ks)
       if (ik == 0) then
-        fwrk%nk                = fwrk%nk + 1
-        ik                     = fwrk%nk 
+        ik                     = new_fwrk_column(fwrk)
         fwrk%kmesh(is, js, ks) = ik
         if (verbose) write(iw,'("i j k = ", i5,i5,i5)') is, js, ks
-
-        if (ik >= fwrk%nkmax) then
-          write(iw,'("Update_Kijk> Error.")')
-          write(iw,'("# of elements exceeded array size of K &
-                     &specified by nkmax = ", i0)') fwrk%nkmax
-          write(iw,'("Please specify larger nkmax value in \&option_param section")')
-          stop
-        end if
       end if
 
       get_kmesh_id = ik

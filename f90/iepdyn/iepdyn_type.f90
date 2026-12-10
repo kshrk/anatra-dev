@@ -47,8 +47,11 @@ module mod_iepdyn_type
     real(8), allocatable :: hit_count(:) 
   end type s_func
 
+  ! Work space for K_ijk histograms
+  !   K(:, ik) is the histogram of K_{is js ks} with ik = kmesh(is, js, ks)
+  !   Only columns 1:nk are in use; K is extended on demand.
+  !
   type :: s_fwrk
-    integer :: nkmax     = 50000
     integer :: nk        = 0
     integer :: nstep_tot = 0
     integer, allocatable :: kmesh(:, :, :)
@@ -75,6 +78,87 @@ module mod_iepdyn_type
     integer,                allocatable :: ista(:)
     integer,                allocatable :: iend(:)
   end type s_inpcond
+
+  integer, parameter, private :: FwrkInitialColumns = 64
+
+  contains
+
+!-----------------------------------------------------------------------
+    subroutine init_fwrk(fwrk, nstate, nt_range)
+!-----------------------------------------------------------------------
+!
+!  Allocate fwrk (only at the first call)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_fwrk), intent(inout) :: fwrk
+      integer,      intent(in)    :: nstate, nt_range
+
+
+      if (allocated(fwrk%h)) return
+
+      allocate(fwrk%h(nstate, nstate))
+      allocate(fwrk%kmesh(nstate, nstate, nstate))
+      allocate(fwrk%K(0:nt_range, FwrkInitialColumns))
+      fwrk%h         = 0.0d0
+      fwrk%kmesh     = 0
+      fwrk%K         = 0.0d0
+      fwrk%nk        = 0
+      fwrk%nstep_tot = 0
+
+    end subroutine init_fwrk
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine clear_fwrk_K(fwrk)
+!-----------------------------------------------------------------------
+!
+!  Zero the K histograms in use (registered (i, j, k) are kept)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_fwrk), intent(inout) :: fwrk
+
+
+      if (fwrk%nk > 0) fwrk%K(:, 1:fwrk%nk) = 0.0d0
+
+    end subroutine clear_fwrk_K
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function new_fwrk_column(fwrk)
+!-----------------------------------------------------------------------
+!
+!  Append a zero column to fwrk%K and return its index
+!  (the array is doubled when full)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer                     :: new_fwrk_column
+      type(s_fwrk), intent(inout) :: fwrk
+
+      ! Local
+      !
+      integer              :: ncol
+      real(8), allocatable :: wrk(:, :)
+
+
+      ncol = size(fwrk%K, 2)
+      if (fwrk%nk >= ncol) then
+        allocate(wrk(lbound(fwrk%K, 1):ubound(fwrk%K, 1), 2 * ncol))
+        wrk(:, 1:ncol)  = fwrk%K
+        wrk(:, ncol+1:) = 0.0d0
+        call move_alloc(wrk, fwrk%K)
+      end if
+
+      fwrk%nk         = fwrk%nk + 1
+      new_fwrk_column = fwrk%nk
+
+    end function new_fwrk_column
+!-----------------------------------------------------------------------
 
 end module mod_iepdyn_type
 !=======================================================================

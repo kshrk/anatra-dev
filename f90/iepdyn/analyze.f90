@@ -62,10 +62,6 @@ module mod_analyze
       real(8), allocatable :: Sjk(:, :)
 
 
-      ! Setup
-      !
-      fwrk%nkmax = option%nkmax
-
       iseed = option%iseed
       call get_seed         (iseed)
       call initialize_random(iseed)

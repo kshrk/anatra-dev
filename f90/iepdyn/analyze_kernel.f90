@@ -229,16 +229,8 @@ module mod_analyze_kernel
 
       ! Allocate work space
       !
-      if (.not. allocated(fwrk%h)) then
-        allocate(fwrk%h(nstate, nstate))
-        allocate(fwrk%K(0:nt_range, fwrk%nkmax))
-        allocate(fwrk%kmesh(nstate, nstate, nstate))
-        fwrk%nk        = 0
-        fwrk%K         = 0.0d0
-        fwrk%kmesh     = 0
-        fwrk%nstep_tot = 0
-      end if
-      fwrk%K = 0.0d0
+      call init_fwrk   (fwrk, nstate, nt_range)
+      call clear_fwrk_K(fwrk)
       fwrk%h = 0.0d0
 
       if (.not. allocated(ncount_traj)) then
@@ -510,15 +502,8 @@ module mod_analyze_kernel
 
       ! Allocate work space
       !
-      if (.not. allocated(fwrk%h)) then
-        allocate(fwrk%h(nstate, nstate))
-        allocate(fwrk%K(0:nt_range, fwrk%nkmax))
-        allocate(fwrk%kmesh(nstate, nstate, nstate))
-        fwrk%nk    = 0
-        fwrk%K     = 0.0d0
-        fwrk%kmesh = 0
-      end if
-      fwrk%K         = 0.0d0
+      call init_fwrk   (fwrk, nstate, nt_range)
+      call clear_fwrk_K(fwrk)
       fwrk%h         = 0.0d0
       fwrk%nstep_tot = 0
 
@@ -534,7 +519,7 @@ module mod_analyze_kernel
         fw%P0        = 0.0d0
         fw%nstep_tot = 0
 
-        fwrk%K         = 0.0d0
+        call clear_fwrk_K(fwrk)
         fwrk%h         = 0.0d0
         fwrk%nstep_tot = 0
 
@@ -652,8 +637,8 @@ module mod_analyze_kernel
 
       allocate(wsum(-nboundary:nboundary))
       wsum   = 0.0d0
-      fwrk%K = 0.0d0
       f%K    = 0.0d0 
+      call clear_fwrk_K(fwrk)
 
       ! Accumulate weighted kernels group by group
       !
