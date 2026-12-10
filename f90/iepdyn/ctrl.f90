@@ -151,6 +151,8 @@ module mod_ctrl
   private :: read_ctrl_state
   private :: show_input
   private :: show_output
+  private :: ids_to_mask
+  private :: get_opt_or_stop
 
   contains
 
@@ -264,7 +266,6 @@ module mod_ctrl
       ! Dummy
       !
       integer :: i, id
-      integer :: iopt, ierr
 
 
       namelist /option_param/       &
@@ -390,155 +391,28 @@ module mod_ctrl
         end if
       end do
 
-      ! Reflection
+      ! State ids -> logical masks
       !
-      allocate(option%is_reflect(nstate + nalias))
-      option%is_reflect = .false.
+      call ids_to_mask('reflection_state_ids',    reflection_state_ids,    &
+                       use_reflection_state, nstate + nalias, option%is_reflect,   nreflect)
+      call ids_to_mask('product_state_ids',       product_state_ids,       &
+                       use_product_state,    nstate + nalias, option%is_product,   nproduct)
+      call ids_to_mask('dissociate_state_ids',    dissociate_state_ids,    &
+                       use_dissociate_state, nstate + nalias, option%is_dissoc,    ndissoc)
+      call ids_to_mask('initial_state_ids',       initial_state_ids,       &
+                       .true.,               nstate + nalias, option%is_initial,   ninitial)
+      call ids_to_mask('neglect_unperturbed_ids', neglect_unperturbed_ids, &
+                       .true.,               nstate + nalias, option%is_negper,    nnegper)
+      call ids_to_mask('Kijk_init_ids',           Kijk_init_ids,           &
+                       .true.,               nstate + nalias, option%is_Kijk_init, nKijk_init)
 
-      if (use_reflection_state) then
-        nreflect = 0
-        write(iw,*)
-        do i = 1, MaxStates
-          if (reflection_state_ids(i) /= NotSpecified)  then
-            write(iw,'("reflection_state_ids  ", i0, " : ", i0)') i, reflection_state_ids(i)
-            option%is_reflect(reflection_state_ids(i)) = .true.
-            nreflect                                   = nreflect + 1
-          else
-            exit
-          end if
-        end do
-
-      end if
-
-      ! Product
+      ! Keywords -> integer ids
       !
-      allocate(option%is_product(nstate + nalias))
-      option%is_product = .false.
-
-      if (use_product_state) then
-        nproduct = 0
-        write(iw,*)
-        do i = 1, MaxStates
-          if (product_state_ids(i) /= NotSpecified)  then
-            write(iw,'("product_state_ids  ", i0, " : ", i0)') i, product_state_ids(i)
-            option%is_product(product_state_ids(i)) = .true.
-            nproduct                                = nproduct + 1
-          else
-            exit
-          end if
-        end do
-      end if
-
-      ! Dissociate
-      !
-      allocate(option%is_dissoc(nstate + nalias))
-      option%is_dissoc = .false.
-
-      if (use_dissociate_state) then
-        ndissoc = 0
-        write(iw,*)
-        do i = 1, MaxStates
-          if (dissociate_state_ids(i) /= NotSpecified)  then
-            write(iw,'("dissociate_state_ids  ", i0, " : ", i0)') i,  dissociate_state_ids(i)
-            option%is_dissoc(dissociate_state_ids(i)) = .true.
-            ndissoc                                   = ndissoc + 1
-          else
-            exit
-          end if
-        end do
-      end if
-
-      ! Initial
-      !
-      ninitial = 0
-      write(iw,*)
-      do i = 1, MaxStates
-        if (initial_state_ids(i) /= NotSpecified) then
-          write(iw,'("initial_state_ids  ", i0, " : ", i0)') i, initial_state_ids(i)
-          ninitial = ninitial + 1
-        else
-          exit
-        end if
-      end do
-
-      allocate(option%is_initial(nstate + nalias))
-      option%is_initial = .false.
-      do i = 1, ninitial 
-        option%is_initial(initial_state_ids(i)) = .true. 
-      end do
-
-      ! Neglect Perturbation 
-      !
-      nnegper = 0
-      write(iw,*)
-      do i = 1, MaxStates
-        if (neglect_unperturbed_ids(i) /= NotSpecified) then
-          write(iw,'("neglect_unperturbed_ids  ", i0, " : ", i0)') i, neglect_unperturbed_ids(i)
-          nnegper = nnegper + 1
-        else
-          exit
-        end if
-      end do
-
-      allocate(option%is_negper(nstate + nalias))
-      option%is_negper = .false.
-      do i = 1, nnegper 
-        option%is_negper(neglect_unperturbed_ids(i)) = .true. 
-      end do
-
-      ! Kijk_init 
-      !
-      nKijk_init = 0
-      write(iw,*)
-      do i = 1, MaxStates
-        if (Kijk_init_ids(i) /= NotSpecified) then
-          write(iw,'("Kijk_init_ids  ", i0, " : ", i0)') i, Kijk_init_ids(i)
-          nKijk_init = nKijk_init + 1
-        else
-          exit
-        end if
-      end do
-
-      allocate(option%is_Kijk_init(nstate + nalias))
-      option%is_Kijk_init = .false.
-      do i = 1, nKijk_init
-        option%is_Kijk_init(Kijk_init_ids(i)) = .true. 
-      end do
-
-      iopt = get_opt(init_type, InitTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("init_type = ",a," is not available.")') trim(init_type)
-      end if
-      option%init_type = iopt
-      
-      iopt = get_opt(input_type, InputTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("input_type = ",a," is not available.")') trim(input_type)
-      end if
-      option%input_type = iopt
-
-      iopt = get_opt(errex_type, ErrexTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("errex_type = ",a," is not available.")') trim(errex_type)
-      end if
-      option%errex_type = iopt
-
-      iopt = get_opt(cumdirec, CumDirecTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("cumdirec = ",a," is not available.")') trim(cumdirec)
-      end if
-      option%cumdirec = iopt
-
-      iopt = get_opt(conv_check_type, ConvCheckTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("conv_check_type = ",a," is not available.")') trim(conv_check_type)
-      end if
-      option%conv_check_type = iopt
+      option%init_type       = get_opt_or_stop('init_type',       init_type,       InitTypes)
+      option%input_type      = get_opt_or_stop('input_type',      input_type,      InputTypes)
+      option%errex_type      = get_opt_or_stop('errex_type',      errex_type,      ErrexTypes)
+      option%cumdirec        = get_opt_or_stop('cumdirec',        cumdirec,        CumDirecTypes)
+      option%conv_check_type = get_opt_or_stop('conv_check_type', conv_check_type, ConvCheckTypes)
 
       option%use_perturbed_traj      = use_perturbed_traj
       option%use_traj_for_Rij        = use_traj_for_Rij  ! works if unperturbed_id is specified
@@ -943,6 +817,75 @@ module mod_ctrl
 
 
     end subroutine show_output
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine ids_to_mask(label, ids, use, n, mask, nid)
+!-----------------------------------------------------------------------
+!
+!  Convert a list of state ids (terminated by NotSpecified) to a
+!  logical mask of size n. If use = .false., the list is ignored.
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      character(*),         intent(in)  :: label
+      integer,              intent(in)  :: ids(:)
+      logical,              intent(in)  :: use
+      integer,              intent(in)  :: n
+      logical, allocatable, intent(out) :: mask(:)
+      integer,              intent(out) :: nid
+
+      ! Dummy
+      !
+      integer :: i
+
+
+      allocate(mask(n))
+      mask = .false.
+      nid  = 0
+
+      if (.not. use) return
+
+      write(iw,*)
+      do i = 1, size(ids)
+        if (ids(i) == NotSpecified) exit
+        if (ids(i) < 1 .or. ids(i) > n) then
+          write(iw,'("Read_Ctrl_Option> Error.")')
+          write(iw,'(a, " contains an invalid state id: ", i0)') trim(label), ids(i)
+          stop
+        end if
+        write(iw,'(a, "  ", i0, " : ", i0)') trim(label), i, ids(i)
+        mask(ids(i)) = .true.
+        nid          = nid + 1
+      end do
+
+    end subroutine ids_to_mask
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function get_opt_or_stop(name, val, list)
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer                  :: get_opt_or_stop
+      character(*), intent(in) :: name
+      character(*), intent(in) :: val
+      character(*), intent(in) :: list(:)
+
+      ! Local
+      !
+      integer :: ierr
+
+
+      get_opt_or_stop = get_opt(val, list, ierr)
+      if (ierr /= 0) then
+        write(iw,'("Read_Ctrl_Option> Error.")')
+        write(iw,'(a, " = ", a, " is not available.")') trim(name), trim(val)
+        stop
+      end if
+
+    end function get_opt_or_stop
 !-----------------------------------------------------------------------
 
 end module

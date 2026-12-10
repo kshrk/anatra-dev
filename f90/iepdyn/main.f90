@@ -87,6 +87,7 @@ subroutine show_usage
     write(iw,'(" initial_state_ids      =  2 3           ! Intial state IDs")')
     write(iw,'(" reflection_state_ids   =  4             ! Reflection state IDs")')
     write(iw,'(" product_state_ids      =  1             ! Product (absorbing) state IDs")')
+    write(iw,'(" iseed                  =  0             ! Random seed (<= 0: generated from clock)")')
     write(iw,'("/")')
     write(iw,*)
     write(iw,'("&state")')
