@@ -9,6 +9,12 @@ module mod_iepdyn_type
   integer, parameter :: UseForAnyState    = -1
   integer, parameter :: UseForInsideState = -2 
 
+  ! Type of the linear problem solved in reacdyn_pint
+  !
+  integer, parameter :: SolveNone   = 0
+  integer, parameter :: SolveSteady = 1  ! steady state (equilibrium weights)
+  integer, parameter :: SolvePint   = 2  ! time-integrated populations
+
   ! Structures
   !
   type :: s_state

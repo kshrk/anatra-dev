@@ -12,8 +12,12 @@ module mod_analyze_pint
   contains
 
 !-----------------------------------------------------------------------
-    subroutine reacdyn_pint(output, option, boundary, f, ip, &
+    subroutine reacdyn_pint(output, option, boundary, f, ip, mode, &
                             write_steady, fname_out)
+!-----------------------------------------------------------------------
+!
+!  mode = SolveSteady : steady-state populations / Qinf
+!         SolvePint   : time-integrated populations / Qint
 !-----------------------------------------------------------------------
       implicit none
 
@@ -22,6 +26,7 @@ module mod_analyze_pint
       type(s_boundary),  intent(in)    :: boundary
       type(s_func),      intent(inout) :: f
       type(s_infprop),   intent(inout) :: ip
+      integer,           intent(in)    :: mode
       logical, optional, intent(in)    :: write_steady
       character(len=MaxChar), optional, intent(in) :: fname_out
 
@@ -57,7 +62,7 @@ module mod_analyze_pint
       real(8), allocatable :: work(:)             ! for eigen 
 
 
-      if (.not. (option%calc_Pint .or. option%calc_Steady)) return 
+      if (mode == SolveNone) return
 
       ! Setup
       !
@@ -68,7 +73,7 @@ module mod_analyze_pint
       nbt       = nboundary * 2
       kT        = option%temperature * Boltz
 
-      if (option%calc_Steady .and. .not. allocated(ip%prob)) then
+      if (mode == SolveSteady .and. .not. allocated(ip%prob)) then
         allocate(ip%prob(nstate))
         allocate(ip%fe(nstate))
         allocate(ip%fe_pair(nstate, nstate))
@@ -151,7 +156,7 @@ module mod_analyze_pint
         end do
       end if
 
-      if (option%calc_Pint) then
+      if (mode == SolvePint) then
         do ju = 1, nbt
           Xuu(ju, ju) = 1.0d0
           do iu = 1, nbt
@@ -227,7 +232,7 @@ module mod_analyze_pint
 
       end if
 
-      if (option%calc_Steady) then
+      if (mode == SolveSteady) then
 
         ! Construct Transition kernel
         !

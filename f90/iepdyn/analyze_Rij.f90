@@ -195,9 +195,6 @@ module mod_analyze_rij
       integer,        intent(in)    :: io
       type(s_func),   intent(inout) :: f
 
-      ! Local
-      !
-
       ! Dummy 
       !
       character(len=MaxChar) :: line

@@ -82,8 +82,6 @@ module mod_analyze_kernel
       integer :: is, ifile 
 
 
-
-
       ! Setup
       !
       nfile  = input%ncv
@@ -200,8 +198,7 @@ module mod_analyze_kernel
 
       ! Dummy
       !
-      integer :: ifile, iseg, id, ierr
-      integer :: id_traj, ilen
+      integer :: ifile, iseg, ierr
 
       ! Arrays
       !
@@ -252,35 +249,11 @@ module mod_analyze_kernel
 
         do ifile = 1, nfile
 
-
           ! For cumulative analysis
           !    
-          if (option%is_funp_specified .and. option%check_cumulative) then
-
-            if (option%conv_check_type == ConvCheckTypeNumber) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-                if (.not. option%is_errex(id)) then
-                  if (ncount_traj(id) < ic%ista(id) .or. ncount_traj(id) > ic%iend(id)) then
-                    cycle
-                  end if
-                end if
-              end if
-            else if (option%conv_check_type == ConvCheckTypeLength) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-                id_traj         = (ncount_traj(id) - 1) / ic%nlen_each_traj(id) + 1
-                ilen            = ncount_traj(id) - (id_traj - 1) * ic%nlen_each_traj(id)
-                if (.not. option%is_errex(id)) then
-                  if (ilen < ic%ista(id) .or. ilen > ic%iend(id)) then
-                    cycle
-                  end if
-                end if
-              end if
-
-            end if
+          if (option%is_funp_specified) then
+            if (is_out_of_block(option, ic, ifile, ncount_traj, &
+                                use_length = .true.)) cycle
           end if
 
           if (vb) then
@@ -357,24 +330,12 @@ module mod_analyze_kernel
 
         do ifile = 1, nfile
 
-          if (ifile <= ic%nkhist) then
-
-
-            ! For cumulative analysis
-            !    
-            if (option%is_funp_specified .and. option%check_cumulative) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-                if (.not. option%is_errex(id)) then
-                  if (ncount_traj(id) < ic%ista(id) .or. ncount_traj(id) > ic%iend(id)) then
-                    cycle
-                  end if
-                end if
-              end if
-            end if
-
-          end if ! ifile <= nkhist 
+          ! For cumulative analysis (applied to K-histogram files)
+          !    
+          if (ifile <= ic%nkhist .and. option%is_funp_specified) then
+            if (is_out_of_block(option, ic, ifile, ncount_traj, &
+                                use_length = .false.)) cycle
+          end if
 
           if (vb) then
             write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(ic%histfiles(ifile))
@@ -581,22 +542,10 @@ module mod_analyze_kernel
           id = ic%unperturbed_ids(ifile)
           if (istate /= id) cycle
 
-
           ! For cumulative analysis
           !    
-          if (option%check_cumulative) then
-            if (id > 0) then
-              ncount_traj(id) = ncount_traj(id) + 1
-              if (.not. option%is_errex(id)) then
-                if (ncount_traj(id) < ic%ista(id) .or. ncount_traj(id) > ic%iend(id)) then
-                  cycle
-                end if
-              end if
-            else
-              write(iw,'("Error. unperturbed_ids should be >0 if use_weight_for_Kijk = .true.")')
-              stop
-            end if
-          end if
+          if (is_out_of_block(option, ic, ifile, ncount_traj, &
+                              use_length = .false.)) cycle
 
           call open_file(ic%histfiles(ifile), io, stat = 'old')
 
@@ -843,6 +792,51 @@ module mod_analyze_kernel
       end do
 
     end subroutine calc_patch_kernels
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function is_out_of_block(option, ic, ifile, ncount_traj, use_length)
+!-----------------------------------------------------------------------
+!
+!  Cumulative analysis (check_cumulative = .true.):
+!  count file ifile for its unperturbed state and return .true. if it
+!  is outside the current block [ic%ista, ic%iend].
+!  With use_length = .true. and conv_check_type = LENGTH, the position
+!  of the file in each trajectory is compared instead.
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      logical                        :: is_out_of_block
+      type(s_option),  intent(in)    :: option
+      type(s_inpcond), intent(in)    :: ic
+      integer,         intent(in)    :: ifile
+      integer,         intent(inout) :: ncount_traj(:)
+      logical,         intent(in)    :: use_length
+
+      ! Local
+      !
+      integer :: id, ipos, id_traj
+
+
+      is_out_of_block = .false.
+      if (.not. option%check_cumulative) return
+
+      id = ic%unperturbed_ids(ifile)
+      if (id <= 0) return
+
+      ncount_traj(id) = ncount_traj(id) + 1
+      if (option%is_errex(id)) return
+
+      ipos = ncount_traj(id)
+      if (use_length .and. option%conv_check_type == ConvCheckTypeLength) then
+        id_traj = (ipos - 1) / ic%nlen_each_traj(id) + 1
+        ipos    = ipos - (id_traj - 1) * ic%nlen_each_traj(id)
+      end if
+
+      is_out_of_block = ipos < ic%ista(id) .or. ipos > ic%iend(id)
+
+    end function is_out_of_block
 !-----------------------------------------------------------------------
 
 end module mod_analyze_kernel

@@ -191,9 +191,6 @@ module mod_analyze_kijk
       integer,          intent(in)    :: io
       type(s_fwrk),     intent(inout) :: fwrk
 
-      ! Local
-      !
-
       ! Dummy 
       !
       character(len=MaxChar) :: line, typ

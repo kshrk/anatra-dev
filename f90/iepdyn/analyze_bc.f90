@@ -20,9 +20,6 @@ module mod_analyze_bc
       type(s_boundary), intent(inout) :: boundary
       type(s_func),     intent(inout) :: f
 
-      ! I/O
-      !
-
       ! Local
       !
       integer                :: nstate, nt_range, nt_extend, nboundary
@@ -31,9 +28,6 @@ module mod_analyze_bc
       ! Dummy
       !
       integer :: is, js, ib, iref
-
-      ! Arrays
-      !
 
 
       if (.not. option%use_reflection_state) return
@@ -82,9 +76,6 @@ module mod_analyze_bc
       type(s_boundary), intent(inout) :: boundary
       type(s_func),     intent(inout) :: f
 
-      ! I/O
-      !
-
       ! Local
       !
       integer                :: nstate, nt_range, nt_extend, nboundary
@@ -93,9 +84,6 @@ module mod_analyze_bc
       ! Dummy
       !
       integer :: is, js, ib, iprod
-
-      ! Arrays
-      !
 
 
       if (.not. option%use_product_state) return

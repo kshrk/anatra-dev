@@ -102,9 +102,6 @@ module mod_analyze_boundary
       integer :: istep, imol
       integer :: snow, sprev
 
-      ! I/O
-      !
-
 
       ! Setup
       !
@@ -154,9 +151,6 @@ module mod_analyze_boundary
       ! Dummy
       !
       integer :: js, ks 
-
-      ! I/O
-      !
 
 
       ! Setup
