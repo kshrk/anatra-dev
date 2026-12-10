@@ -14,83 +14,94 @@ module mod_analyze_mij
 !-----------------------------------------------------------------------
     subroutine calc_Mjk_from_Kijk(option, b, f)
 !-----------------------------------------------------------------------
+!
+!  M_jk(t): probability of staying in j (entered from k) until t
+!
+!    M(t_n) = sum_{m >= n} Ktot(t_m) dt + M(inf),
+!    M(inf) = 1 - sum_m Ktot(t_m) dt,     Ktot = sum_i K_ijk
+!
+!  This equals 1 - sum_{m < n} Ktot(t_m) dt, but the tail sum of
+!  non-negative K avoids the cancellation in 1 - (almost 1) and keeps
+!  M >= 0. Only M(inf) is computed by subtraction: |M(inf)| < MinfTol
+!  is regarded as round-off and set to zero, and a larger negative
+!  value (more exits than entries) is reported.
+!
+!-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
       type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
+      ! Parameters
+      !
+      ! Tolerance for M(inf): above round-off of histogram files written
+      ! in the old f20.10 format (~1e-11), below the smallest real
+      ! mismatch of counts (1/h, h: # of entries)
+      !
+      real(8), parameter :: MinfTol = 1.0d-8
+
       ! Local
       !
-      integer :: nmol, nstate, nt_range, nt_sparse, nboundary
-      real(8) :: dt
+      integer :: nstate, nt_range, nboundary
+      real(8) :: dt, Minf, tail
 
       ! Dummy 
       !
-      integer :: istep
-      integer :: js, is1, is2, ib
+      integer :: istep, js, is1, is2, ib
 
       ! Arrays
       !
-      real(8), allocatable :: ksum(:, :)
+      real(8), allocatable :: ktot(:)
 
 
-      ! Setup
-      !
-      nmol      = option%nmol
       nstate    = option%nstate
       nboundary = b%nboundary 
       nt_range  = option%nt_range
-      nt_sparse = option%nt_sparse
       dt        = option%dt_out
 
-      ! Allocate
-      !
       if (.not. allocated(f%M)) then
         allocate(f%M(0:nt_range, -nboundary:nboundary))
-        f%M = 0.0d0
       end if
-
-      ! Allocate work space
-      !
-      if (.not. allocated(ksum)) then
-        allocate(ksum(nstate, -nboundary:nboundary))
-      else
-        if (nstate > size(ksum, 1)) then
-          deallocate(ksum)
-          allocate(ksum(nstate, -nboundary:nboundary))
-        end if 
-      end if
-      ksum = 0.0d0
-
-      ! Calculate M from K
-      !
       f%M = 1.0d0 
-      do istep = 0, nt_range
 
-        do ib = -nboundary, nboundary
-          if (ib == 0) cycle
+      allocate(ktot(0:nt_range))
 
-          is1 = b%b2p(1, ib)
-          is2 = b%b2p(2, ib)
+      do ib = -nboundary, nboundary
+        if (ib == 0) cycle
 
-          do js = 1, nstate
-            if (.not. b%is_connected(js, is2)) cycle
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
-            if (istep > 0) then
-              ksum(js, ib)   = ksum(js, ib) - dt * f%K(istep - 1, js, ib)
-              !ksum(js, ib)   = ksum(js, ib) &
-              !        - 0.5d0 * dt * (f%K(istep - 1, js, ib) + f%K(istep, js, ib))
-              f%M(istep, ib) = f%M(istep, ib) + ksum(js, ib) 
-            end if 
+        ! Total exit rate from is2 entered through ib
+        !
+        ktot = 0.0d0
+        do js = 1, nstate
+          if (.not. b%is_connected(js, is2)) cycle
+          ktot(:) = ktot(:) + f%K(:, js, ib)
+        end do
 
-          end do
+        ! Probability of never leaving
+        !
+        Minf = 1.0d0 - time_integral(ktot, dt)
+        if (Minf < - MinfTol) then
+          write(iw,'("Calc_Mjk_from_Kijk> Warning.")')
+          write(iw,'("Integral of K exceeds 1 at boundary ", i0, " <- ", i0, &
+                     &" (M(inf) = ", es12.4, ")")') is2, is1, Minf
+        end if
+        if (abs(Minf) < MinfTol) Minf = 0.0d0
 
+        ! Tail sum
+        !
+        tail = 0.0d0
+        do istep = nt_range, 0, -1
+          tail           = tail + ktot(istep) * dt
+          f%M(istep, ib) = tail + Minf
         end do
 
       end do
 
-      deallocate(ksum)
+      deallocate(ktot)
 
     end subroutine calc_Mjk_from_Kijk
 !-----------------------------------------------------------------------

@@ -202,7 +202,7 @@ module mod_analyze_tinf
       do is = 1, nstate
         do ju = 1, nbt
           if (bs%map(2, ju) /= is) cycle
-          Pss(is) = Pss(is) + abs(bs%Mint(ju)) * abs(Qinf(ju))
+          Pss(is) = Pss(is) + bs%Mint(ju) * abs(Qinf(ju))
         end do
       end do
 
@@ -301,7 +301,7 @@ module mod_analyze_tinf
         Pint(is) = time_integral(f%P0(0:nt_range, is), dt)
         do iu = 1, nbt
           if (bs%map(2, iu) /= is) cycle
-          Pint(is) = Pint(is) + abs(bs%Mint(iu)) * abs(Qint(iu))
+          Pint(is) = Pint(is) + bs%Mint(iu) * abs(Qint(iu))
         end do
       end do
 
