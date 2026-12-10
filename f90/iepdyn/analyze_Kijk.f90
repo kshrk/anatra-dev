@@ -648,7 +648,6 @@ module mod_analyze_kijk
 
       do ks = 1, nstate
       do js = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         val = fwrk%h(js, ks)
         if (val >= 0.999d0) then
           write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
@@ -659,7 +658,6 @@ module mod_analyze_kijk
       do ks = 1, nstate
       do js = 1, nstate
       do is = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         ik = fwrk%kmesh(is, js, ks)
         if (ik == 0) cycle
         do istep = 0, nt_range
@@ -688,7 +686,6 @@ module mod_analyze_kijk
 
       do ks = 1, nstate
       do js = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         val = fwrk%h(js, ks)
         if (val >= 0.999d0) then
           write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
@@ -699,7 +696,6 @@ module mod_analyze_kijk
       do ks = 1, nstate
       do js = 1, nstate
       do is = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         ik = fwrk%kmesh(is, js, ks)
         if (ik == 0) cycle
         do istep = 0, nt_range

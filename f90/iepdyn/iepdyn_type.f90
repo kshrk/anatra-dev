@@ -80,7 +80,6 @@ module mod_iepdyn_type
     integer,                allocatable :: unperturbed_ids(:)
     integer,                allocatable :: use_for_Rij(:)
     integer,                allocatable :: nfile_each_state(:)
-    integer,                allocatable :: nlen_each_traj(:)
     integer,                allocatable :: ista(:)
     integer,                allocatable :: iend(:)
   end type s_inpcond

@@ -610,8 +610,7 @@ module mod_analyze
     subroutine set_cumulative_range(option, ic, iblock)
 !-----------------------------------------------------------------------
 !
-!  Set the range [ista, iend] of files (conv_check_type = NUMBER) or
-!  of segments in each trajectory (LENGTH) used in block iblock
+!  Set the range [ista, iend] of files used in block iblock
 !
 !-----------------------------------------------------------------------
       implicit none
@@ -632,12 +631,7 @@ module mod_analyze
       write(iw,'("  File block")')
       do is = 1, option%nstate
 
-        if (option%conv_check_type == ConvCheckTypeLength) then
-          ic%nlen_each_traj(is) = ic%nfile_each_state(is) / option%ntraj_each_state(is)
-          n                     = ic%nlen_each_traj(is)
-        else
-          n                     = ic%nfile_each_state(is)
-        end if
+        n = ic%nfile_each_state(is)
 
         block_size = n / option%ncum
         if (option%cumdirec == CumDirecIncrease) then
@@ -653,12 +647,7 @@ module mod_analyze
           ic%iend(is) = ic%nfile_each_state(is)
         end if
 
-        if (option%conv_check_type == ConvCheckTypeLength) then
-          write(iw,'(2x,"State ", i5, " (trjectory length) : ", i0,2x,i0)') &
-            is, ic%ista(is), ic%iend(is) 
-        else
-          write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
-        end if
+        write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
 
       end do
       write(iw,*)

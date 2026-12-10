@@ -107,7 +107,6 @@ module mod_analyze_kernel
       !
       allocate(ic%nfile_each_state(nstate))
       allocate(ic%ista(nstate), ic%iend(nstate))
-      allocate(ic%nlen_each_traj(nstate))
 
       ic%nfile_each_state = 0
       do ifile = 1, nfile
@@ -119,9 +118,8 @@ module mod_analyze_kernel
       ! Initial setting (will not be changed if check_cumulative = .false.)
       !
       do is = 1, nstate
-        ic%ista(is)           = 1
-        ic%iend(is)           = ic%nfile_each_state(is)
-        ic%nlen_each_traj(is) = max(ic%nfile_each_state(is), 1)
+        ic%ista(is) = 1
+        ic%iend(is) = ic%nfile_each_state(is)
       end do
 !
     end subroutine setup_perturb 
@@ -245,8 +243,7 @@ module mod_analyze_kernel
           ! For cumulative analysis
           !    
           if (option%is_funp_specified) then
-            if (is_out_of_block(option, ic, ifile, ncount_traj, &
-                                use_length = .true.)) cycle
+            if (is_out_of_block(option, ic, ifile, ncount_traj)) cycle
           end if
 
           if (vb) then
@@ -326,8 +323,7 @@ module mod_analyze_kernel
           ! For cumulative analysis (applied to K-histogram files)
           !    
           if (ifile <= ic%nkhist .and. option%is_funp_specified) then
-            if (is_out_of_block(option, ic, ifile, ncount_traj, &
-                                use_length = .false.)) cycle
+            if (is_out_of_block(option, ic, ifile, ncount_traj)) cycle
           end if
 
           if (vb) then
@@ -530,8 +526,7 @@ module mod_analyze_kernel
 
           ! For cumulative analysis
           !    
-          if (is_out_of_block(option, ic, ifile, ncount_traj, &
-                              use_length = .false.)) cycle
+          if (is_out_of_block(option, ic, ifile, ncount_traj)) cycle
 
           call open_file(ic%histfiles(ifile), io, stat = 'old')
 
@@ -781,14 +776,12 @@ module mod_analyze_kernel
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    function is_out_of_block(option, ic, ifile, ncount_traj, use_length)
+    function is_out_of_block(option, ic, ifile, ncount_traj)
 !-----------------------------------------------------------------------
 !
 !  Cumulative analysis (check_cumulative = .true.):
 !  count file ifile for its unperturbed state and return .true. if it
 !  is outside the current block [ic%ista, ic%iend].
-!  With use_length = .true. and conv_check_type = LENGTH, the position
-!  of the file in each trajectory is compared instead.
 !
 !-----------------------------------------------------------------------
       implicit none
@@ -798,11 +791,10 @@ module mod_analyze_kernel
       type(s_inpcond), intent(in)    :: ic
       integer,         intent(in)    :: ifile
       integer,         intent(inout) :: ncount_traj(:)
-      logical,         intent(in)    :: use_length
 
       ! Local
       !
-      integer :: id, ipos, id_traj
+      integer :: id, ipos
 
 
       is_out_of_block = .false.
@@ -815,10 +807,6 @@ module mod_analyze_kernel
       if (option%is_errex(id)) return
 
       ipos = ncount_traj(id)
-      if (use_length .and. option%conv_check_type == ConvCheckTypeLength) then
-        id_traj = (ipos - 1) / ic%nlen_each_traj(id) + 1
-        ipos    = ipos - (id_traj - 1) * ic%nlen_each_traj(id)
-      end if
 
       is_out_of_block = ipos < ic%ista(id) .or. ipos > ic%iend(id)
 
