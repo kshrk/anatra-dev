@@ -119,8 +119,9 @@ module mod_analyze_kernel
       ! Initial setting (will not be changed if check_cumulative = .false.)
       !
       do is = 1, nstate
-        ic%ista(is) = 1
-        ic%iend(is) = ic%nfile_each_state(is)
+        ic%ista(is)           = 1
+        ic%iend(is)           = ic%nfile_each_state(is)
+        ic%nlen_each_traj(is) = max(ic%nfile_each_state(is), 1)
       end do
 !
     end subroutine setup_perturb 

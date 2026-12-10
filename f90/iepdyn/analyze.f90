@@ -459,12 +459,10 @@ module mod_analyze
         !
         call set_cumulative_range(opt, ic, iblock)
 
-        ! Calculate Kernels
+        ! Calculate Kernels from the files in this block
         !
-        if (iblock == 1) then
-          call calc_kernels(input, output, opt, ic, boundary, fs, fwrk, &
-                            set_boundary = .false., verbose = .false.)
-        end if
+        call calc_kernels(input, output, opt, ic, boundary, fs, fwrk, &
+                          set_boundary = .false., verbose = .false.)
 
         if (opt%use_weight_for_Kijk) then
           if (iblock == 1) then
@@ -498,8 +496,11 @@ module mod_analyze
           call remove_dissoc_from_reflection(opt)
 
           ! Initial weights from steady-state populations
+          ! (if determined by the weight iteration)
           !
-          call update_weight(opt, ipse(iblock), make_init = .true., verbose = .false.)
+          if (allocated(ipse(iblock)%prob)) then
+            call update_weight(opt, ipse(iblock), make_init = .true., verbose = .false.)
+          end if
 
           call normalize_Rij       (opt, fs)
           call running_integral_Rij(opt, fs)

@@ -550,14 +550,14 @@ module mod_ctrl
         stop
       end if
 
-      if (use_reflection_state .and. nreflect < 0) then
+      if (use_reflection_state .and. nreflect == 0) then
         write(iw,'("Read_Ctrl_Option> Error.")')
         write(iw,'("reflect_state_ids should be specified &
                    &if use_reflection_state = .true.")')
         stop
       end if
 
-      if (use_product_state .and. nproduct < 0) then
+      if (use_product_state .and. nproduct == 0) then
         write(iw,'("Read_Ctrl_Option> Error.")')
         write(iw,'("product_state_ids should be specified &
                    &if use_product_state = .true.")')
@@ -586,6 +586,12 @@ module mod_ctrl
           write(iw,'("Calc_Pint and Calc_Steady can not be used at the same time.")')
           stop
         end if
+      end if
+
+      if (use_weight_for_Kijk .and. weight_type == 2 .and. .not. update_weight) then
+        write(iw,'("Read_Ctrl_Option> Error.")')
+        write(iw,'("weight_type = 2 requires update_weight = .true.")')
+        stop
       end if
 
       if (use_constant_Qij) then
