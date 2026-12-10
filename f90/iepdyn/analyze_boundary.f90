@@ -228,9 +228,8 @@ module mod_analyze_boundary
       !
       nstate = option%nstate
 
-      if (.not. allocated(b%p2b)) then
-        allocate(b%p2b(nstate, nstate))
-      end if
+      if (allocated(b%p2b)) deallocate(b%p2b)
+      allocate(b%p2b(nstate, nstate))
 
       b%p2b = 0
       nboundary    = 0
@@ -246,9 +245,8 @@ module mod_analyze_boundary
 
       b%nboundary = nboundary
 
-      if (.not. allocated(b%b2p)) then
-        allocate(b%b2p(2, -nboundary:nboundary))
-      end if
+      if (allocated(b%b2p)) deallocate(b%b2p)
+      allocate(b%b2p(2, -nboundary:nboundary))
 
       nboundary    = 0
       b%b2p = 0
@@ -268,10 +266,9 @@ module mod_analyze_boundary
       !
       nboundary = b%nboundary
 
-      if (.not. allocated(b%n_influx_boundary)) then
-        allocate(b%n_influx_boundary(nstate))
-        allocate(b%influx_boundary(2*nboundary, nstate))
-      end if
+      if (allocated(b%n_influx_boundary)) deallocate(b%n_influx_boundary, b%influx_boundary)
+      allocate(b%n_influx_boundary(nstate))
+      allocate(b%influx_boundary(2*nboundary, nstate))
 
       do is = 1, nstate
         ic = 0

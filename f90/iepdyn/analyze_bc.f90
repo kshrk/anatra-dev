@@ -40,9 +40,8 @@ module mod_analyze_bc
       dt        = option%dt_out
       nboundary = b%nboundary
 
-      if (.not. allocated(b%conv_direc)) then
-        allocate(b%conv_direc(-nboundary:nboundary))
-      end if
+      if (allocated(b%conv_direc)) deallocate(b%conv_direc)
+      allocate(b%conv_direc(-nboundary:nboundary))
       b%conv_direc = .false.
 
       do iref = 1, option%nreflect

@@ -340,11 +340,23 @@ module mod_ctrl
       nalias = 0
       write(iw,*)
       do i = 1, MaxStates
-        if (alias_state_ids(i) /= NotSpecified) then
-          write(iw,'("alias_state_ids  ", i0, " : ", i0)') i + nstate, alias_state_ids(i)
-          nalias = nalias + 1
+        if (alias_state_ids(i) == NotSpecified) exit
+        if (alias_state_ids(i) < 1 .or. alias_state_ids(i) > nstate .or. &
+            count(alias_state_ids(1:i) == alias_state_ids(i)) > 1) then
+          write(iw,'("Read_Ctrl_Option> Error.")')
+          write(iw,'("alias_state_ids contains an invalid or duplicated id: ", i0)') &
+            alias_state_ids(i)
+          stop
         end if
+        write(iw,'("alias_state_ids  ", i0, " : ", i0)') i + nstate, alias_state_ids(i)
+        nalias = nalias + 1
       end do
+
+      if (nalias > 0 .and. check_cumulative) then
+        write(iw,'("Read_Ctrl_Option> Error.")')
+        write(iw,'("alias_state_ids can not be used with check_cumulative = .true.")')
+        stop
+      end if
 
       ! State ids -> logical masks
       !
