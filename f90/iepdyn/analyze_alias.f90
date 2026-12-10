@@ -1,3 +1,21 @@
+!=======================================================================
+module mod_analyze_alias
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  use mod_analyze_boundary
+  use mod_analyze_rij
+  use mod_analyze_kijk
+  use mod_analyze_mij
+  use mod_analyze_p0
+  implicit none
+
+  contains
+
 !-------------------------------------------------------------------------------
     subroutine add_aliased_states(option, boundary, f, fwrk)
 !-------------------------------------------------------------------------------
@@ -141,3 +159,6 @@
 !
     end subroutine add_aliased_states
 !-------------------------------------------------------------------------------
+
+end module mod_analyze_alias
+!=======================================================================

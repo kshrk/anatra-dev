@@ -1,3 +1,16 @@
+!=======================================================================
+module mod_analyze_smooth
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
     subroutine smooth_RK(option, b, f)
 !-----------------------------------------------------------------------
@@ -164,3 +177,6 @@ subroutine smooth_histogram(n, x, y, nk)
 end subroutine smooth_histogram
 
 !!-----------------------------------------------------------------------
+
+end module mod_analyze_smooth
+!=======================================================================

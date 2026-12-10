@@ -1,3 +1,17 @@
+!=======================================================================
+module mod_analyze_reacdyn
+!=======================================================================
+!$ use omp_lib
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
     subroutine reacdyn_tcf(output, option, boundary, f)
 !-----------------------------------------------------------------------
@@ -381,3 +395,6 @@
 
     end function truncate_tiny_val
 !-----------------------------------------------------------------------
+
+end module mod_analyze_reacdyn
+!=======================================================================

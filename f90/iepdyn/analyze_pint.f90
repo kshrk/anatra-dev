@@ -1,3 +1,16 @@
+!=======================================================================
+module mod_analyze_pint
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
     subroutine reacdyn_pint(output, option, boundary, f, ip, &
                             write_steady, fname_out)
@@ -399,3 +412,6 @@
 
     end subroutine update_weight
 !-----------------------------------------------------------------------
+
+end module mod_analyze_pint
+!=======================================================================

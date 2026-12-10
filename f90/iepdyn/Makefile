@@ -15,8 +15,21 @@ OBJ=$(LIB)/util.f90      \
     $(LIB)/input.f90     \
     $(LIB)/output.f90    \
     $(LIB)/cv.f90        \
-    $(HOME)/ctrl.f90     \
-    $(HOME)/analyze.f90  \
+    $(HOME)/ctrl.f90               \
+    $(HOME)/iepdyn_type.f90        \
+    $(HOME)/analyze_bc.f90         \
+    $(HOME)/analyze_smooth.f90     \
+    $(HOME)/analyze_fjio.f90       \
+    $(HOME)/analyze_Rij.f90        \
+    $(HOME)/analyze_Kijk.f90       \
+    $(HOME)/analyze_Mij.f90        \
+    $(HOME)/analyze_P0.f90         \
+    $(HOME)/analyze_pint.f90       \
+    $(HOME)/analyze_reacdyn.f90    \
+    $(HOME)/analyze_boundary.f90   \
+    $(HOME)/analyze_alias.f90      \
+    $(HOME)/analyze_kernel.f90     \
+    $(HOME)/analyze.f90            \
     $(HOME)/main.f90
 
 # Select Fortran compiler
