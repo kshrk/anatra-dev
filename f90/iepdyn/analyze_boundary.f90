@@ -3,6 +3,7 @@ module mod_analyze_boundary
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -72,10 +73,8 @@ module mod_analyze_boundary
           end do
 
           if (state%data(istep, imol) == - 1) then
-            write(iw,'("Get_State> Error.")')
-            write(iw,'("State determination failed. &
-                       &Please check state definition.")')
-            stop
+            call error_stop('Get_State', &
+                            'State determination failed. Please check state definition.')
           end if
 
         end do
@@ -164,7 +163,7 @@ module mod_analyze_boundary
 
       do ks = 1, nstate
         do js = 1, nstate
-          if (h(js, ks) > 0.999d0) then
+          if (h(js, ks) > OneEvent) then
             b%is_connected(js,  ks) = .true. 
             b%is_connected(ks,  js) = .true. 
           end if

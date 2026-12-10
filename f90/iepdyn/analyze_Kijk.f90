@@ -3,6 +3,7 @@ module mod_analyze_kijk
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -235,9 +236,8 @@ module mod_analyze_kijk
           ik = get_kmesh_id(fwrk, v%i, v%j, v%k, verbose = .true.)
 
           if (v%it > option%nt_range) then
-            write(iw,'("Update_kijk_wo_Normalize> Error.")')
-            write(iw,'("Observed transition time exceeded t_range")')
-            stop
+            call error_stop('Update_kijk_wo_Normalize', &
+                            'Observed transition time exceeded t_range')
           end if
 
           fwrk%K(v%it, ik) = fwrk%K(v%it, ik) + 1.0d0
@@ -422,7 +422,7 @@ module mod_analyze_kijk
         is2       = b%b2p(2, ib)
         state_sum = f%hit_count(ib)
 
-        if (state_sum < 1.0d-10) then
+        if (state_sum < ZeroValue) then
           f%K(:, :, ib) = 0.0d0
         else 
           f%K(:, :, ib) = f%K(:, :, ib) / (state_sum * dt) 

@@ -33,14 +33,6 @@ module mod_analyze_mij
       type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
-      ! Parameters
-      !
-      ! Tolerance for M(inf): above round-off of histogram files written
-      ! in the old f20.10 format (~1e-11), below the smallest real
-      ! mismatch of counts (1/h, h: # of entries)
-      !
-      real(8), parameter :: MinfTol = 1.0d-8
-
       ! Local
       !
       integer :: nstate, nt_range, nboundary

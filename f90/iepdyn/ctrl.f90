@@ -3,6 +3,7 @@ module mod_ctrl
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_cv
@@ -322,10 +323,7 @@ module mod_ctrl
       end if
 
       if (nstate == NotSpecified) then
-        write(iw,*)
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nstate should be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'nstate should be specified.')
       end if
 
       ! Alias states
@@ -336,19 +334,16 @@ module mod_ctrl
         if (alias_state_ids(i) == NotSpecified) exit
         if (alias_state_ids(i) < 1 .or. alias_state_ids(i) > nstate .or. &
             count(alias_state_ids(1:i) == alias_state_ids(i)) > 1) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("alias_state_ids contains an invalid or duplicated id: ", i0)') &
-            alias_state_ids(i)
-          stop
+          call error_stop('Read_Ctrl_Option', &
+                          'alias_state_ids contains an invalid or duplicated id: '//str(alias_state_ids(i)))
         end if
         write(iw,'("alias_state_ids  ", i0, " : ", i0)') i + nstate, alias_state_ids(i)
         nalias = nalias + 1
       end do
 
       if (nalias > 0 .and. check_cumulative) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("alias_state_ids can not be used with check_cumulative = .true.")')
-        stop
+        call error_stop('Read_Ctrl_Option', &
+                        'alias_state_ids can not be used with check_cumulative = .true.')
       end if
 
       ! State ids -> logical masks
@@ -443,15 +438,11 @@ module mod_ctrl
       ! Setup time grids
       !
       if (option%dt <= 0.0d0 .or. option%t_range <= 0.0d0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("dt and t_range should be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'dt and t_range should be specified.')
       end if
 
       if (option%extrapolate .and. option%t_extend <= 0.0d0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("t_extend should be specified if extrapolate = .true.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 't_extend should be specified if extrapolate = .true.')
       end if
 
       if (option%t_sparse <= 0.0d0) then
@@ -478,71 +469,49 @@ module mod_ctrl
       ! Check
       !
       if (nmol == NotSpecified) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nmol shouldb be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'nmol should be specified.')
       end if
 
       if (ndim == NotSpecified) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("ndim shouldb be specified.")')
-        stop
-      end if
-
-      if (nstate == NotSpecified) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nstate shouldb be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'ndim should be specified.')
       end if
 
       if (output_level < OutputResult .or. output_level > OutputDiagnose) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("output_level should be 0, 1, or 2.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'output_level should be 0, 1, or 2.')
       end if
 
       if (use_reflection_state .and. nreflect == 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("reflect_state_ids should be specified &
-                   &if use_reflection_state = .true.")')
-        stop
+        call error_stop('Read_Ctrl_Option', &
+                        'reflection_state_ids should be specified if use_reflection_state = .true.')
       end if
 
       if (use_product_state .and. nproduct == 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("product_state_ids should be specified &
-                   &if use_product_state = .true.")')
-        stop
+        call error_stop('Read_Ctrl_Option', &
+                        'product_state_ids should be specified if use_product_state = .true.')
       end if
 
       if (output_histogram) then
         if (check_cumulative) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("output_histogram should be turned off when check_cumulative is true")')
-          stop
+          call error_stop('Read_Ctrl_Option', &
+                          'output_histogram should be turned off when check_cumulative is true')
         end if
       end if
 
       if (calc_Pint .and. calc_Steady) then
         if (.not. option%check_cumulative) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("Calc_Pint and Calc_Steady can not be used at the same time.")')
-          stop
+          call error_stop('Read_Ctrl_Option', &
+                          'Calc_Pint and Calc_Steady can not be used at the same time.')
         end if
       end if
 
       if (use_weight_for_Kijk .and. weight_type == 2 .and. .not. update_weight) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("weight_type = 2 requires update_weight = .true.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'weight_type = 2 requires update_weight = .true.')
       end if
 
       if (use_constant_Qij) then
         if (calc_Pint .or. calc_Steady) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("use_constant_Qij can not be used &
-                     &when calc_Pint = .true. or calc_Steady = .true.")')
-          stop
+          call error_stop('Read_Ctrl_Option', &
+                          'use_constant_Qij can not be used when calc_Pint = .true. or calc_Steady = .true.')
         end if
       end if
 
@@ -589,9 +558,7 @@ module mod_ctrl
       call seek_line(io, '&state', ierr)
 
       if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_State> Error.")')
-        write(iw,'("&state section is not found.")')
-        stop
+        call error_stop('Read_Ctrl_State', '&state section is not found.')
       end if
 
       istate                     = 0
@@ -686,9 +653,7 @@ module mod_ctrl
       call seek_line(io, '&Qij_init', ierr)
 
       if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Qij_init> Error.")')
-        write(iw,'("&Qij_init section is not found.")')
-        stop
+        call error_stop('Read_Ctrl_Qij_init', '&Qij_init section is not found.')
       end if
 
       write(iw,*)
@@ -727,8 +692,7 @@ module mod_ctrl
       ! Check
       !
       if (input%ncv == 0) then
-        write(iw,'("Error. fcv should be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Input', 'fcv (or flist_cv) should be specified.')
       end if
 
       ! Print
@@ -755,8 +719,7 @@ module mod_ctrl
       ! Check
       !
       if (trim(output%fhead) == '') then
-        write(iw,'("Error. fhead should be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Output', 'fhead should be specified.')
       end if
 
       ! Print
@@ -801,9 +764,7 @@ module mod_ctrl
       do i = 1, size(ids)
         if (ids(i) == NotSpecified) exit
         if (ids(i) < 1 .or. ids(i) > n) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'(a, " contains an invalid state id: ", i0)') trim(label), ids(i)
-          stop
+          call error_stop('Read_Ctrl_Option', trim(label)//' contains an invalid state id: '//str(ids(i)))
         end if
         write(iw,'(a, "  ", i0, " : ", i0)') trim(label), i, ids(i)
         mask(ids(i)) = .true.
@@ -830,9 +791,7 @@ module mod_ctrl
 
       get_opt_or_stop = get_opt(val, list, ierr)
       if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'(a, " = ", a, " is not available.")') trim(name), trim(val)
-        stop
+        call error_stop('Read_Ctrl_Option', trim(name)//' = '//trim(val)//' is not available.')
       end if
 
     end function get_opt_or_stop

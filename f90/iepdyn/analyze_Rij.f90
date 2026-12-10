@@ -262,7 +262,7 @@ module mod_analyze_rij
         end do
 
         do is = 1, nstate
-          if (is /= js .and. weight > 1.0d-10 .and. state_sum > 1.0d-10 * dt) then
+          if (is /= js .and. weight > ZeroValue .and. state_sum > ZeroValue * dt) then
             f%R(:, is, js) = weight * f%R(:, is, js) / state_sum
           end if
         end do

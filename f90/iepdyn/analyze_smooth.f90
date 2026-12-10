@@ -3,6 +3,7 @@ module mod_analyze_smooth
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -52,7 +53,7 @@ module mod_analyze_smooth
       do js = 1, nstate
         do is = 1, nstate
           rsum = sum(f%R(:, is, js))
-          if (rsum < 1.0d-10) cycle
+          if (rsum < ZeroValue) cycle
           call smooth_histogram(nt_range + 1,   &
                                 f%R(0, is, js), &
                                 wrk(0),         &
@@ -71,7 +72,7 @@ module mod_analyze_smooth
           jb    = b%influx_boundary(inflx, is1)
           js    = b%b2p(1, jb)
           ksum  = sum(f%K(:, is2, jb))
-          if (ksum < 1.0d-10) cycle
+          if (ksum < ZeroValue) cycle
           call smooth_histogram(nt_range + 1,    &
                                 f%K(0, is2, jb), &
                                 wrk(0),          &
@@ -110,8 +111,7 @@ subroutine smooth_histogram(n, x, y, nk)
     !--------------------------------------------------
 
     if (mod(nk,2) == 0 .or. nk < 3) then
-        write(*,*) "ERROR: nk must be an odd integer >= 3."
-        stop
+        call error_stop('Smooth_Histogram', 'smooth_order must be an odd integer >= 3.')
     endif
 
     m = nk/2

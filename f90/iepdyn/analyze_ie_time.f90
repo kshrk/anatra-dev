@@ -85,7 +85,7 @@ module mod_analyze_ie_time
 
         do js = 1, nstate
           do istep = 0, nt_range
-            if (f%K(istep, js, ib) > 1.0d-10 .and. nt_life < istep) then
+            if (f%K(istep, js, ib) > TinyFunction .and. nt_life < istep) then
               nt_life = istep 
             end if 
           end do
@@ -93,7 +93,7 @@ module mod_analyze_ie_time
 
         if (option%is_initial(is1)) then
           do istep = 0, nt_range
-            if (f%R(istep, is2, is1) > 1.0d-10 .and. nt_life < istep) then
+            if (f%R(istep, is2, is1) > TinyFunction .and. nt_life < istep) then
               nt_life = istep
             end if
           end do
@@ -135,7 +135,7 @@ module mod_analyze_ie_time
           js    = b%b2p(1, jb)
           jstep = 0
           do istep = 0, nt_life
-            if (f%K(istep, is2, jb) > 1.0d-10) then
+            if (f%K(istep, is2, jb) > TinyFunction) then
               jstep                    = jstep + 1
               tind_kfr(jstep, is2, jb) = istep
               kfr     (jstep, is2, jb) = f%K(istep, is2, jb)
@@ -152,7 +152,7 @@ module mod_analyze_ie_time
         if (ib == 0) cycle
         jstep = 0
         do istep = 0, nt_life
-          if (abs(f%M(istep, ib)) > 1.0d-10) then
+          if (abs(f%M(istep, ib)) > TinyFunction) then
             jstep               = jstep + 1
             tind_mfr(jstep, ib) = istep
             mfr     (jstep, ib) = f%M(istep, ib)
@@ -381,13 +381,12 @@ module mod_analyze_ie_time
 
       ! Constants
       !
-      real(8) :: eps_tr = 1.0d-10
 
       real(8) :: val
       real(8) :: truncate_tiny_val
 
       
-      if (abs(val) < eps_tr) then
+      if (abs(val) < TinyFunction) then
         truncate_tiny_val = 0.0d0 
       else
         truncate_tiny_val = val

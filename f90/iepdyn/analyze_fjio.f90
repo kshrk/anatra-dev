@@ -3,6 +3,7 @@ module mod_analyze_fjio
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -83,8 +84,7 @@ module mod_analyze_fjio
       open(newunit = iu, file = trim(fname), access = 'stream', &
            form = 'unformatted', status = 'replace', action = 'write', iostat = ios)
       if (ios /= 0) then
-        write(iw,'("Write_Fj_Bin> Error. Cannot open ", a)') trim(fname)
-        stop
+        call error_stop('Write_Fj_Bin', 'Cannot open '//trim(fname))
       end if
 
       write(iu) FjMagic, FjVersion
@@ -153,22 +153,20 @@ module mod_analyze_fjio
       open(newunit = iu, file = trim(fname), access = 'stream', &
            form = 'unformatted', status = 'old', action = 'read', iostat = ios)
       if (ios /= 0) then
-        write(iw,'("Read_Fj_Bin> Error. Cannot open ", a)') trim(fname)
-        stop
+        call error_stop('Read_Fj_Bin', 'Cannot open '//trim(fname))
       end if
 
       read(iu) magic, version
       if (magic /= FjMagic .or. version /= FjVersion) then
-        write(iw,'("Read_Fj_Bin> Error. Unknown file format: ", a)') trim(fname)
-        stop
+        call error_stop('Read_Fj_Bin', 'Unknown file format: '//trim(fname))
       end if
 
       read(iu) nt_f, ns_f, nb_f, fw%nstep_tot
       if (nt_f /= nt_range .or. ns_f /= nstate .or. nb_f /= nboundary) then
-        write(iw,'("Read_Fj_Bin> Error. Size mismatch in ", a)') trim(fname)
-        write(iw,'("  file    : nt_range, nstate, nboundary = ", 3i8)') nt_f, ns_f, nb_f
-        write(iw,'("  current : nt_range, nstate, nboundary = ", 3i8)') nt_range, nstate, nboundary
-        stop
+        call error_stop('Read_Fj_Bin', 'Size mismatch in '//trim(fname),        &
+          'nt_range, nstate, nboundary : file = '                                &
+          //str(nt_f)//', '//str(ns_f)//', '//str(nb_f)//'; current = '          &
+          //str(nt_range)//', '//str(nstate)//', '//str(nboundary))
       end if
 
       read(iu) fw%hit_count(-nboundary:nboundary)

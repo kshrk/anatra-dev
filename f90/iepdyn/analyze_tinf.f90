@@ -19,6 +19,7 @@ module mod_analyze_tinf
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -188,9 +189,7 @@ module mod_analyze_tinf
       deallocate(work)
 
       if (info /= 0) then
-        write(iw,'("Solve_Steady_State> Error.")')
-        write(iw,'("Failed in solving eigen equation of Kint. stop.")')
-        stop
+        call error_stop('Solve_Steady_State', 'Failed in solving eigen equation of Kint.')
       end if
 
       iu      = maxloc(wr(:), dim = 1)

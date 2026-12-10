@@ -15,6 +15,7 @@ OBJ=$(LIB)/util.f90      \
     $(LIB)/input.f90     \
     $(LIB)/output.f90    \
     $(LIB)/cv.f90        \
+    $(HOME)/iepdyn_error.f90       \
     $(HOME)/ctrl.f90               \
     $(HOME)/iepdyn_type.f90        \
     $(HOME)/analyze_bc.f90         \

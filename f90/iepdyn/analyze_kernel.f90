@@ -3,6 +3,7 @@ module mod_analyze_kernel
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -98,9 +99,8 @@ module mod_analyze_kernel
 
       if (trim(input%f_unperturbed_id) /= '') then
         if (option%nmol > 1 .and. option%input_type == InputTypeTimeSeries) then
-          write(iw,'("Setup_Perturb> Error.")')
-          write(iw,'("f_unperturbed_id can not be used for time series with nmol > 1")')
-          stop
+          call error_stop('Setup_Perturb', &
+                          'f_unperturbed_id can not be used for time series with nmol > 1')
         end if
         call open_file(input%f_unperturbed_id, io, stat = 'old')
         do ifile = 1, ic%nkhist
@@ -519,7 +519,7 @@ module mod_analyze_kernel
 !  The group kernels are read one at a time from <fhead>.fj.<istate>.bin.
 !
 !  - Inclusion of a group is decided per influx boundary jb
-!    (hit_count(jb) > hit_threshold), and the same weight is used for
+!    (hit_count(jb) > GroupHit), and the same weight is used for
 !    all exits of (is1, jb). sum_{exits} int K is therefore preserved.
 !  - weight_type = 0 : w = state_weight
 !                  1 : w = state_weight * hit_count(jb) / nstep_tot
@@ -544,7 +544,6 @@ module mod_analyze_kernel
 
       ! Parameter
       !
-      real(8), parameter :: hit_threshold = 0.1d0
 
       ! Dummy
       !
@@ -565,15 +564,11 @@ module mod_analyze_kernel
       nboundary = b%nboundary 
 
       if (option%weight_type == 2 .and. .not. present(Sjk)) then
-        write(iw,'("Calc_Weighted_Kernels> Error.")')
-        write(iw,'("Sjk must be given for weight_type = 2. stop.")')
-        stop
+        call error_stop('Calc_Weighted_Kernels', 'Sjk must be given for weight_type = 2.')
       end if
 
       if (option%weight_type < 0 .or. option%weight_type > 2) then
-        write(iw,'("Calc_Weighted_Kernels> Error.")')
-        write(iw,'("Unknown weight_type: ", i0, ". stop.")') option%weight_type
-        stop
+        call error_stop('Calc_Weighted_Kernels', 'Unknown weight_type: '//str(option%weight_type))
       end if
 
       allocate(wsum(-nboundary:nboundary))
@@ -593,7 +588,7 @@ module mod_analyze_kernel
 
           ! Group istate has observed entries through jb
           !
-          if (fw%hit_count(jb) <= hit_threshold) cycle
+          if (fw%hit_count(jb) <= GroupHit) cycle
 
           if (option%weight_type == 0) then
             sw = 1.0d0
@@ -622,7 +617,7 @@ module mod_analyze_kernel
       !
       do jb = -nboundary, nboundary
         if (jb == 0) cycle
-        if (wsum(jb) < 1.0d-10) then 
+        if (wsum(jb) < ZeroValue) then 
           f%K(:, :, jb) = 0.0d0 
         else
           f%K(:, :, jb) = f%K(:, :, jb) / wsum(jb)
@@ -708,7 +703,7 @@ module mod_analyze_kernel
         do inflx = 1, b%n_influx_boundary(is1)
           jb   = b%influx_boundary(inflx, is1)
           Kint = sum(fw%K(:, is2, jb))
-          if (Kint > 1.0d-10) then
+          if (Kint > ZeroValue) then
             fpatch%K(:, is2, jb) = fw%K(:, is2, jb)
           end if
         end do

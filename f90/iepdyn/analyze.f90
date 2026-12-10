@@ -3,6 +3,7 @@ module mod_analyze
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
@@ -369,9 +370,8 @@ module mod_analyze
       ! Read
       !
       if (trim(input%f_cQij) == '') then
-        write(iw,'("Setup_Constant_Qij> Error.")')
-        write(iw,'("f_cQij should be specified in input_param if use_constant_Qij = .true.")')
-        stop
+        call error_stop('Setup_Constant_Qij', &
+                        'f_cQij should be specified in input_param if use_constant_Qij = .true.')
       end if
       call open_file(input%f_cQij, io)
 
@@ -382,10 +382,8 @@ module mod_analyze
 
         ib = b%p2b(is, js)
         if (ib == 0) then
-          write(iw,'("Setup_Constant_Qij> Error.")')
-          write(iw,'("Constant-Qij value at unconnected (i, j) &
-                     &has been detected")')
-          stop
+          call error_stop('Setup_Constant_Qij', &
+                          'Constant-Qij value at unconnected (i, j) has been detected')
         end if
         b%is_cQij(ib) = .true.
         b%cQij(ib)    = val

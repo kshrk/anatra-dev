@@ -8,6 +8,24 @@ module mod_iepdyn_type
   !
   integer, parameter :: UseForAnyState    = -1
 
+  ! Thresholds
+  !
+  !   OneEvent     : a count (h_jk, hit_count) above this is regarded as
+  !                  at least one observed event
+  !   GroupHit     : a trajectory group with hit_count above this
+  !                  contributes to the weighted kernel of a boundary
+  !   ZeroValue    : weights, counts and their sums below this are
+  !                  regarded as zero (to avoid division by zero)
+  !   TinyFunction : values of K, R, M below this are neglected in the
+  !                  time-evolution solver
+  !   MinfTol      : |M(inf)| below this is round-off (see calc_Mjk_from_Kijk)
+  !
+  real(8), parameter :: OneEvent     = 0.999d0
+  real(8), parameter :: GroupHit     = 0.1d0
+  real(8), parameter :: ZeroValue    = 1.0d-10
+  real(8), parameter :: TinyFunction = 1.0d-10
+  real(8), parameter :: MinfTol      = 1.0d-8
+
   ! Structures
   !
   type :: s_state
