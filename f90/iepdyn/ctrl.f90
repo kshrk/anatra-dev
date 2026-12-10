@@ -252,11 +252,11 @@ module mod_ctrl
       integer :: max_visit_boundaries               = 100000000
       integer :: iseed                              = 0
       real(8) :: temperature                        = 300.0d0
-      real(8) :: dt
-      real(8) :: t_sparse
-      real(8) :: t_range
-      real(8) :: t_extend
-      real(8) :: dt_tcfout
+      real(8) :: dt                                 = - 1.0d0
+      real(8) :: t_sparse                           = - 1.0d0
+      real(8) :: t_range                            = - 1.0d0
+      real(8) :: t_extend                           = - 1.0d0
+      real(8) :: dt_tcfout                          = - 1.0d0
 
       ! Local
       !
@@ -502,6 +502,18 @@ module mod_ctrl
 
       ! Setup time grids
       !
+      if (option%dt <= 0.0d0 .or. option%t_range <= 0.0d0) then
+        write(iw,'("Read_Ctrl_Option> Error.")')
+        write(iw,'("dt and t_range should be specified.")')
+        stop
+      end if
+
+      if (option%extrapolate .and. option%t_extend <= 0.0d0) then
+        write(iw,'("Read_Ctrl_Option> Error.")')
+        write(iw,'("t_extend should be specified if extrapolate = .true.")')
+        stop
+      end if
+
       if (option%t_sparse <= 0.0d0) then
         option%t_sparse = option%dt
       end if
