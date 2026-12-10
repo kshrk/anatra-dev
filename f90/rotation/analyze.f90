@@ -132,7 +132,7 @@ module mod_analyze
             vec(1:3)  = com(2)%coord(1:3, imol, 1) &
                       - com(1)%coord(1:3, imol, 1)
             veclength = sqrt(dot_product(vec(1:3), vec(1:3)))
-            orient_vec(1:3, istep, imol) = vec(1:3) / veclength
+            orient_vec(1:3, istep_tot, imol) = vec(1:3) / veclength
           end do 
         end do
         istep_tot = istep_tot - 1
@@ -150,7 +150,7 @@ module mod_analyze
       do imol = 1, nmol
         do istep = 1, nstep - 1
 
-          nend = istep + option%tcfrange + 1
+          nend = istep + option%tcfrange
           if (nend > nstep) &
             nend = nstep
 

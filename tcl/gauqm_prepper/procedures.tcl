@@ -20,7 +20,7 @@ proc show_usage {arglist} {
 
   if {$help} {
     puts "Usage:"
-    puts "anatra z_profile                                                                          \\"
+    puts "anatra gauqm_prepper                                                                      \\"
     puts "  -stype        <structure file type>                                                     \\"
     puts "  -sfile        <structure file name>                                                     \\"
     puts "  -tintype      <input trajectory file type>                                              \\"
