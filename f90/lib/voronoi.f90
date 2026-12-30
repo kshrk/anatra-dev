@@ -520,11 +520,12 @@ module mod_voronoi
           dy      = (y - voronoi%cellpos(2, ic)) / voronoi%normvec(2)
        
           rsq(ic) = dx * dx + dy * dy
-         end do
 
-         if (cnd(ic) /= 1) then
-           rsq(ic) = 1.0d10
-         end if
+          if (cnd(ic) /= 1) then
+            rsq(ic) = 1.0d10
+          end if
+
+        end do
 
       end if
 

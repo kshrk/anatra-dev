@@ -1,0 +1,304 @@
+!=======================================================================
+module mod_analyze_boundary
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_iepdyn_error
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  use mod_analyze_bc
+  implicit none
+
+  contains
+
+!-----------------------------------------------------------------------
+    subroutine get_state(option, cv, state) 
+!-----------------------------------------------------------------------
+      implicit none
+      
+      type(s_option) :: option
+      type(s_cv)     :: cv
+      type(s_state)  :: state
+
+      ! Local
+      !
+      integer :: nmol, ndim, nstep 
+
+      ! Dummy
+      !
+      integer :: istep, imol, idim, jdim, ia, istate
+
+      ! Array
+      !
+      real(8), allocatable :: val(:)
+
+
+      ! Setup
+      !
+      nmol  = option%nmol
+      ndim  = option%ndim
+      nstep = cv%nstep
+
+      state%nmol  = nmol
+      state%nstep = nstep
+
+      allocate(state%data(nstep, nmol))
+      allocate(val(ndim))
+
+      state%data = - 1 
+      do istep = 1, nstep
+        jdim = 0
+        do imol = 1, nmol
+          do idim = 1, ndim
+            jdim      = jdim + 1
+            val(idim) = cv%data(jdim, istep)
+          end do
+
+          do istate = 1, option%nstate
+
+            ia = 0
+            do idim = 1, ndim
+              if (val(idim) >= option%state_def(1, idim, istate) &
+            .and. val(idim) <  option%state_def(2, idim, istate)) then
+                ia = ia + 1
+              end if 
+            end do
+
+            if (ia == ndim) then
+              state%data(istep, imol) = istate  
+            end if
+
+          end do
+
+          if (state%data(istep, imol) == - 1) then
+            call error_stop('Get_State', &
+                            'State determination failed. Please check state definition.')
+          end if
+
+        end do
+      end do 
+
+    end subroutine get_state
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine get_state_connectivity(option, state, b)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option),   intent(in)    :: option
+      type(s_state),    intent(in)    :: state 
+      type(s_boundary), intent(inout) :: b
+
+      ! Local
+      !
+      integer :: nstate, nmol, nstep
+
+      ! Dummy
+      !
+      integer :: istep, imol
+      integer :: snow, sprev
+
+
+      ! Setup
+      !
+      nmol   = option%nmol
+      nstate = option%nstate
+      nstep  = state%nstep
+
+      if (.not. allocated(b%is_connected)) then
+        allocate(b%is_connected(nstate, nstate))
+        b%is_connected = .false.
+      end if
+
+      do imol = 1, nmol
+        do istep = 1, nstep
+          snow = state%data(istep, imol)
+          if (istep == 1) then
+            sprev = snow
+            cycle
+          end if
+
+          if (snow /= sprev) then
+            b%is_connected(snow,  sprev) = .true. 
+            b%is_connected(sprev, snow)  = .true. 
+          end if
+
+          sprev = snow
+
+        end do
+      end do
+
+    end subroutine get_state_connectivity
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine get_state_connectivity_from_h(option, h, b)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option),   intent(in)    :: option 
+      real(8),          intent(in)    :: h(option%nstate, option%nstate)
+      type(s_boundary), intent(inout) :: b
+
+      ! Local
+      !
+      integer :: nstate
+
+      ! Dummy
+      !
+      integer :: js, ks 
+
+
+      ! Setup
+      !
+      nstate = option%nstate
+
+      if (.not. allocated(b%is_connected)) then
+        allocate(b%is_connected(nstate, nstate))
+        b%is_connected = .false.
+      end if
+
+      do ks = 1, nstate
+        do js = 1, nstate
+          if (h(js, ks) > OneEvent) then
+            b%is_connected(js,  ks) = .true. 
+            b%is_connected(ks,  js) = .true. 
+          end if
+        end do 
+      end do
+
+    end subroutine get_state_connectivity_from_h
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine show_state_connectivity(option, b)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option),   intent(in) :: option
+      type(s_boundary), intent(in) :: b
+
+      ! Local
+      !
+      integer :: nstate, nmol
+
+      ! Dummy
+      !
+      integer :: is, js
+
+
+      ! Setup
+      !
+      nmol   = option%nmol
+      nstate = option%nstate
+
+      do js = 1, nstate - 1
+        do is = js + 1, nstate
+          if (b%is_connected(is, js)) then
+            write(iw,'(i0,2x,i0)') is, js
+          end if
+        end do 
+      end do
+
+    end subroutine show_state_connectivity
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine define_boundary(option, b)
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option),   intent(in)    :: option
+      type(s_boundary), intent(inout) :: b
+
+      ! Local
+      !
+      integer :: nstate, nboundary
+
+      ! Dummy
+      !
+      integer :: is, js, ib, ic 
+
+
+      ! Setup
+      !
+      nstate = option%nstate
+
+      if (allocated(b%p2b)) deallocate(b%p2b)
+      allocate(b%p2b(nstate, nstate))
+
+      b%p2b = 0
+      nboundary    = 0
+      do js = 1, nstate - 1
+        do is = js + 1, nstate
+          if (b%is_connected(is, js)) then
+            nboundary            =  nboundary + 1
+            b%p2b(is, js) =  nboundary
+            b%p2b(js, is) = -nboundary
+          end if
+        end do
+      end do
+
+      b%nboundary = nboundary
+
+      if (allocated(b%b2p)) deallocate(b%b2p)
+      allocate(b%b2p(2, -nboundary:nboundary))
+
+      nboundary    = 0
+      b%b2p = 0
+      do js = 1, nstate - 1
+        do is = js + 1, nstate
+          if (b%is_connected(is, js)) then
+            nboundary                   = nboundary + 1
+            b%b2p(1,  nboundary) = js
+            b%b2p(2,  nboundary) = is
+            b%b2p(1, -nboundary) = is
+            b%b2p(2, -nboundary) = js
+          end if
+        end do
+      end do
+
+      ! Setup influx_boundary
+      !
+      nboundary = b%nboundary
+
+      if (allocated(b%n_influx_boundary)) deallocate(b%n_influx_boundary, b%influx_boundary)
+      allocate(b%n_influx_boundary(nstate))
+      allocate(b%influx_boundary(2*nboundary, nstate))
+
+      do is = 1, nstate
+        ic = 0
+        do ib = -nboundary, nboundary
+          if (ib == 0) cycle
+          js = b%b2p(2, ib)
+          if (js == is) then
+            ic = ic + 1
+            b%influx_boundary(ic, is) = ib 
+          end if
+        end do
+        b%n_influx_boundary(is) = ic
+      end do
+
+    end subroutine define_boundary 
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine setup_boundary_cond(option, b, f) 
+!-----------------------------------------------------------------------
+      implicit none
+      
+      type(s_option),   intent(in)    :: option 
+      type(s_boundary), intent(inout) :: b
+      type(s_func),     intent(inout) :: f 
+
+
+      call set_reflection(option, b, f) 
+      call set_product   (option, b, f)
+    end subroutine setup_boundary_cond 
+!-----------------------------------------------------------------------
+
+end module mod_analyze_boundary
+!=======================================================================

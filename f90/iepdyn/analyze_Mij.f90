@@ -1,106 +1,111 @@
+!=======================================================================
+module mod_analyze_mij
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
-    subroutine calc_Mjk_from_Kijk(option, boundary, f)
+    subroutine calc_Mjk_from_Kijk(option, b, f)
+!-----------------------------------------------------------------------
+!
+!  M_jk(t): probability of staying in j (entered from k) until t
+!
+!    M(t_n) = sum_{m >= n} Ktot(t_m) dt + M(inf),
+!    M(inf) = 1 - sum_m Ktot(t_m) dt,     Ktot = sum_i K_ijk
+!
+!  This equals 1 - sum_{m < n} Ktot(t_m) dt, but the tail sum of
+!  non-negative K avoids the cancellation in 1 - (almost 1) and keeps
+!  M >= 0. Only M(inf) is computed by subtraction: |M(inf)| < MinfTol
+!  is regarded as round-off and set to zero, and a larger negative
+!  value (more exits than entries) is reported.
+!
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
       ! Local
       !
-      integer :: nmol, nstate, nt_range, nt_sparse, nboundary
-      real(8) :: dt
+      integer :: nstate, nt_range, nboundary
+      real(8) :: dt, Minf, tail
 
       ! Dummy 
       !
-      integer :: istep, jstep, imol
-      integer :: is, js, is1, is2, ib
-      integer :: it, it_reac, it_diff, nt
-      integer :: ista, iend, ireac
+      integer :: istep, js, is1, is2, ib
 
       ! Arrays
       !
-      real(8), allocatable :: ksum(:, :)
+      real(8), allocatable :: ktot(:)
 
 
-      ! Setup
-      !
-      nmol      = option%nmol
       nstate    = option%nstate
-      nboundary = boundary%nboundary 
+      nboundary = b%nboundary 
       nt_range  = option%nt_range
-      nt_sparse = option%nt_sparse
       dt        = option%dt_out
 
-      ! Allocate
-      !
       if (.not. allocated(f%M)) then
         allocate(f%M(0:nt_range, -nboundary:nboundary))
-        f%M = 0.0d0
       end if
-
-      ! Allocate work space
-      !
-      if (.not. allocated(ksum)) then
-        allocate(ksum(nstate, -nboundary:nboundary))
-      else
-        if (nstate > size(ksum, 1)) then
-          deallocate(ksum)
-          allocate(ksum(nstate, -nboundary:nboundary))
-        end if 
-      end if
-      ksum = 0.0d0
-
-      ! Calculate M from K
-      !
       f%M = 1.0d0 
-      do istep = 0, nt_range
 
-        do ib = -nboundary, nboundary
-          if (ib == 0) cycle
+      allocate(ktot(0:nt_range))
 
-          is1 = boundary%b2p(1, ib)
-          is2 = boundary%b2p(2, ib)
+      do ib = -nboundary, nboundary
+        if (ib == 0) cycle
 
-          do js = 1, nstate
-            if (.not. boundary%is_connected(js, is2)) cycle
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
-            if (istep > 0) then
-              ksum(js, ib)   = ksum(js, ib) - dt * f%K(istep - 1, js, ib)
-              !ksum(js, ib)   = ksum(js, ib) &
-              !        - 0.5d0 * dt * (f%K(istep - 1, js, ib) + f%K(istep, js, ib))
-              f%M(istep, ib) = f%M(istep, ib) + ksum(js, ib) 
-            end if 
+        ! Total exit rate from is2 entered through ib
+        !
+        ktot = 0.0d0
+        do js = 1, nstate
+          if (.not. b%is_connected(js, is2)) cycle
+          ktot(:) = ktot(:) + f%K(:, js, ib)
+        end do
 
-            !if (f%M(istep, ib) < 0.0d0) then
-            !  if (abs(f%M(istep, ib)) > 1.0d-3) then
-            !    write(iw,'("Calc_Mjk_from_Kijk> Error.")')
-            !    write(iw,'("Negative population has been detected. stop")')
-            !    stop
-            !  else
-            !    f%M(istep, ib) = 0.0d0
-            !  end if 
-            !end if
-          end do
+        ! Probability of never leaving
+        !
+        Minf = 1.0d0 - time_integral(ktot, dt)
+        if (Minf < - MinfTol) then
+          write(iw,'("Calc_Mjk_from_Kijk> Warning.")')
+          write(iw,'("Integral of K exceeds 1 at boundary ", i0, " <- ", i0, &
+                     &" (M(inf) = ", es12.4, ")")') is2, is1, Minf
+        end if
+        if (abs(Minf) < MinfTol) Minf = 0.0d0
 
+        ! Tail sum
+        !
+        tail = 0.0d0
+        do istep = nt_range, 0, -1
+          tail           = tail + ktot(istep) * dt
+          f%M(istep, ib) = tail + Minf
         end do
 
       end do
 
-      deallocate(ksum)
+      deallocate(ktot)
 
     end subroutine calc_Mjk_from_Kijk
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_Mjk(output, option, boundary, f)
+    subroutine write_Mjk(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f
 
       ! I/O
@@ -114,16 +119,16 @@
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, id, istep
+      integer :: is1, is2, ib, id, istep
 
 
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !
       nstate    = option%nstate
       nt_range  = option%nt_range
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
       write(fname, '(a,".Mij")') trim(output%fhead)
       call open_file(fname, io)
@@ -134,11 +139,10 @@
         if (ib == 0) then
           cycle
         end if
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
-        write(io,'("# Col. ", i0, " Mij : ", i0, &
-                   " <= ", i0, " < ", i0)') id + 1, is2, is2, is1
+        write(io,'("# Col. ", i0, " Mij : ", i0, " <= ", i0, " < ", i0)') id + 1, is2, is2, is1
         id = id + 1 
 
       end do
@@ -158,3 +162,6 @@
 
     end subroutine write_Mjk
 !-----------------------------------------------------------------------
+
+end module mod_analyze_mij
+!=======================================================================

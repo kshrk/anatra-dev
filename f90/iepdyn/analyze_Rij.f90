@@ -1,5 +1,31 @@
+!=======================================================================
+module mod_analyze_rij
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  use mod_random
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
     subroutine update_rsto_Rij(option, state, f)
+!-----------------------------------------------------------------------
+!
+!  R-function from randomly chosen starting points (stochastic sampling).
+!  For each molecule,
+!
+!   1. starting points : time steps in initial states
+!   2. selection       : by the unperturbed-state info
+!                        (is_selected_start)
+!   3. accumulation    : half of the selected points are chosen at
+!                        random and the time to leave the state is
+!                        histogrammed
+!
 !-----------------------------------------------------------------------
       implicit none
 
@@ -9,105 +35,66 @@
 
       ! Local
       !
-      integer :: nmol, nstep, nt_range, nt_sparse
-      integer :: nini, ninih
-      integer :: use_for_Rij
+      integer :: nstep, nt_sparse
+      integer :: nini
 
       ! Dummy 
       !
-      integer :: istep, jstep, ito, imol, iend
-      integer :: is, js, it, it_reac, it_diff, nt
-      integer :: unp_id
-      real(8) :: dt
+      integer :: istep, jstep, ito, imol
+      integer :: is, js, it_reac, it_diff
 
       ! Arrays
       !
       integer, allocatable :: init_set(:)
       integer, allocatable :: rand(:)
-      
 
-      !if (.not. option%use_perturbed_traj) then
-      !  write(iw,'("Update_Rsto_Rij> Error.")')
-      !  write(iw,'("use_perturbed_traj should be .true.")')
-      !  stop
-      !end if
 
       if (.not. (state%use_for_Rij == -1 .or. state%use_for_Rij == 1)) return
 
       ! Setup
       !
-      nmol        = option%nmol
-      nstep       = state%nstep
-      unp_id      = state%unperturbed_id
-      use_for_Rij = state%use_for_Rij
-      nt_range    = option%nt_range
-      nt_sparse   = option%nt_sparse
-      dt          = option%dt_out
+      nstep     = state%nstep
+      nt_sparse = option%nt_sparse
 
-      ! Allocate
-      !
-      if (.not. allocated(init_set)) then
-        allocate(init_set(nstep))
-        allocate(rand(nstep))
-      end if
+      allocate(init_set(nstep), rand(nstep))
 
-      do imol = 1, nmol
+      do imol = 1, option%nmol
 
-        nini     =  0
-        init_set = -1
-
-        ! Check state id at each time step
+        ! Starting points
         !
+        nini = 0
         do jstep = 1, nstep
           js = state%data(jstep, imol)
-          if ((js == unp_id .or. unp_id <= UseForAnyState) &
-            .and. option%is_initial(js)) then
-            nini           = nini + 1
-            init_set(nini) = jstep 
-          end if
+          if (.not. option%is_initial(js)) cycle
+          if (.not. is_selected_start(state%unperturbed_id, js)) cycle
+          nini           = nini + 1
+          init_set(nini) = jstep 
         end do
 
-        if (nini == 0) return
+        if (nini == 0) cycle
 
-        ! Generate random numbers
+        ! Random sampling of half of the starting points
         !
         call get_random_integer(nini, 1, nini, .true., rand(1:nini)) 
 
-        ! Generate histogram
-        !
-        ninih = nini * 0.5
-        do ito = 1, ninih
+        do ito = 1, int(nini * 0.5)
           jstep = init_set(rand(ito))
           if (jstep + nt_sparse > nstep) cycle
 
-          ! Search reaction time
+          ! Time to leave the state
           !
           js      = state%data(jstep, imol)
           it_reac = -1
-
-          !if (js /= unp_id .and. unp_id /= -1) then
-          !  write(iw,'("Update_rsto_Rij> Error. Something went wrong")')
-          !  stop
-          !end if 
-
           do istep = nt_sparse + jstep, nstep, nt_sparse
             is = state%data(istep, imol)
             if (is /= js) then
-              iend    = istep - nt_sparse
-              it_reac = iend  - jstep
+              it_reac = istep - nt_sparse - jstep
               exit 
             end if
           end do
 
-          !if (it_reac == -1) then
-          !  write(iw,'("Calc_Rij_wo_normalize> ")')
-          !  write(iw,'("Molecule ", i5, ": No reaction is observed.")') imol
-          !  cycle 
-          !end if
-           
           do istep = 0, it_reac, nt_sparse
-            it_diff              = it_reac - istep
-            it_diff              = int(it_diff / dble(nt_sparse))
+            it_diff              = int((it_reac - istep) / dble(nt_sparse))
             f%R(it_diff, is, js) = f%R(it_diff, is, js) + 1.0d0 
           end do
 
@@ -115,6 +102,26 @@
       end do
 
     end subroutine update_rsto_Rij
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function is_selected_start(unp_id, js)
+!-----------------------------------------------------------------------
+!
+!  A starting point in state js is used if the trajectory is not
+!  perturbed or js is the unperturbed state
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      logical             :: is_selected_start
+      integer, intent(in) :: unp_id
+      integer, intent(in) :: js
+
+
+      is_selected_start = unp_id <= UseForAnyState .or. js == unp_id
+
+    end function is_selected_start
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
@@ -128,26 +135,21 @@
 
       ! Local
       !
-      integer :: nmol, nstep, nt_range, nt_sparse
+      integer :: nmol, nstep, nt_sparse
       integer :: use_for_Rij
 
       ! Dummy 
       !
-      integer :: istep, jstep, imol
-      integer :: is, js, it, it_reac, it_diff, nt
-      integer :: unp_id
-      real(8) :: dt
+      integer :: istep, imol
+      integer :: is, js, it_reac, it_diff
 
 
       ! Setup
       !
       nmol        = option%nmol
       nstep       = state%nstep
-      unp_id      = state%unperturbed_id
       use_for_Rij = state%use_for_Rij
-      nt_range    = option%nt_range
       nt_sparse   = option%nt_sparse
-      dt          = option%dt_out
 
       do imol = 1, nmol
 
@@ -188,16 +190,12 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine update_Rij_from_hist(io, option, f)
+    subroutine update_Rij_from_hist(io, f)
 !-----------------------------------------------------------------------
       implicit none
 
       integer,        intent(in)    :: io
-      type(s_option), intent(in)    :: option
       type(s_func),   intent(inout) :: f
-
-      ! Local
-      !
 
       ! Dummy 
       !
@@ -236,7 +234,7 @@
 
       ! Dummy
       !
-      integer :: istep, is, js
+      integer :: is, js
       real(8) :: state_sum, weight
 
 
@@ -259,13 +257,13 @@
         state_sum = 0.0d0
         do is = 1, nstate
           if (is /= js) then
-            state_sum = state_sum + sum(f%R(:, is, js)) 
+            state_sum = state_sum + time_integral(f%R(:, is, js), dt)
           end if
         end do
 
         do is = 1, nstate
-          if (is /= js .and. weight > 1.0d-10 .and. state_sum > 1.0d-10) then
-            f%R(:, is, js) = weight * f%R(:, is, js) / (state_sum * dt) 
+          if (is /= js .and. weight > ZeroValue .and. state_sum > ZeroValue * dt) then
+            f%R(:, is, js) = weight * f%R(:, is, js) / state_sum
           end if
         end do
       end do 
@@ -289,8 +287,7 @@
 
       ! Dummy
       !
-      integer :: istep, is, js
-      real(8) :: prev, now 
+      integer :: is, js
 
 
       ! Setup
@@ -304,12 +301,7 @@
       do js = 1, nstate
         do is = 1, nstate
           if (is /= js) then
-            prev = 0.0d0
-            do istep = 0, nt_range - 1
-              now                       = prev + f%R(istep, is, js) * dt
-              prev                      = now
-              f%Rint(istep + 1, is, js) = now 
-            end do
+            call running_time_integral(f%R(:, is, js), dt, f%Rint(:, is, js))
           end if
         end do
       end do 
@@ -355,13 +347,13 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_Rij(output, option, boundary, f)
+    subroutine write_Rij(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in) :: output
       type(s_option),   intent(in) :: option
-      type(s_boundary), intent(in) :: boundary
+      type(s_boundary), intent(in) :: b
       type(s_func),     intent(in) :: f
 
       ! I/O
@@ -378,8 +370,7 @@
       integer :: is, js, id, istep
 
 
-      if (.not. option%output_Rij)   return
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !
@@ -395,7 +386,7 @@
       do js = 1, nstate
         if (option%is_initial(js)) then
           do is = 1, nstate
-            if (boundary%is_connected(is, js)) then
+            if (b%is_connected(is, js)) then
               write(io,'("# Col. ", i0, " Rij : ", i0, " - ", i0)') id + 1, is, js
               write(io,'("# Col. ", i0, " Int : ", i0, " - ", i0)') id + 2, is, js
               id = id + 2 
@@ -409,7 +400,7 @@
         do js = 1, nstate
           if (option%is_initial(js)) then
             do is = 1, nstate
-              if (boundary%is_connected(is, js)) then
+              if (b%is_connected(is, js)) then
                 write(io,'(e15.7,2x)', advance = 'no') f%R   (istep, is, js) 
                 write(io,'(e15.7,2x)', advance = 'no') f%Rint(istep, is, js) 
               end if
@@ -449,17 +440,13 @@
       real(8) :: val
 
 
-      if (.not. option%output_Rij) return
 
       ! Setup
       !
       nstate   = option%nstate
       nt_range = option%nt_range
 
-      val = sum(f%R(:, :, :))
-      if (val < 0.999d0) then
-        return
-      end if
+      if (all(f%R == 0.0d0)) return
 
       write(fname, '(a,".krhist")') trim(output%fhead)
       if (is_gen) then
@@ -475,8 +462,8 @@
       do is = 1, nstate
       do istep = 0, nt_range
         val = f%R(istep, is, js)
-        if (val >= 0.999d0) then
-          write(io, '(i5, 2x, i5, 2x, i10, 2x, f20.10)') is, js, istep, val
+        if (val /= 0.0d0) then
+          write(io, '(i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, istep, val
         end if
       end do 
       end do
@@ -487,3 +474,6 @@
 
     end subroutine output_Rij_hist
 !-----------------------------------------------------------------------
+
+end module mod_analyze_rij
+!=======================================================================

@@ -1,30 +1,33 @@
+!=======================================================================
+module mod_analyze_bc
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
-    subroutine set_reflection(output, option, boundary, f)
+    subroutine set_reflection(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_func),     intent(inout) :: f
-
-      ! I/O
-      !
-      integer :: io
 
       ! Local
       !
       integer                :: nstate, nt_range, nt_extend, nboundary
       real(8)                :: dt
-      character(len=MaxChar) :: fname
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, jb, id, istep, jstep, iref
-      integer :: js1, js2
-
-      ! Arrays
-      !
+      integer :: is, js, ib, iref
 
 
       if (.not. option%use_reflection_state) return
@@ -35,17 +38,16 @@
       nt_range  = option%nt_range
       nt_extend = option%nt_extend
       dt        = option%dt_out
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
-      if (.not. allocated(boundary%conv_direc)) then
-        allocate(boundary%conv_direc(-nboundary:nboundary))
-      end if
-      boundary%conv_direc = .false.
+      if (allocated(b%conv_direc)) deallocate(b%conv_direc)
+      allocate(b%conv_direc(-nboundary:nboundary))
+      b%conv_direc = .false.
 
       do iref = 1, option%nreflect
         is = option%reflection_state_ids(iref)
         do js = 1, nstate
-          ib = boundary%p2b(is, js)
+          ib = b%p2b(is, js)
           if (ib == 0) cycle
 
           ! Erase transitions from reflection state
@@ -55,7 +57,7 @@
 
           ! Invert directions
           !
-          boundary%conv_direc(ib) = .true.
+          b%conv_direc(ib) = .true.
 
         end do
         
@@ -65,32 +67,22 @@
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
-    subroutine set_product(output, option, boundary, f)
+    subroutine set_product(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_func),     intent(inout) :: f
-
-      ! I/O
-      !
-      integer :: io
 
       ! Local
       !
       integer                :: nstate, nt_range, nt_extend, nboundary
       real(8)                :: dt
-      character(len=MaxChar) :: fname
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, jb, id, istep, jstep, iprod
-      integer :: js1, js2
-
-      ! Arrays
-      !
+      integer :: is, js, ib, iprod
 
 
       if (.not. option%use_product_state) return
@@ -101,14 +93,14 @@
       nt_range  = option%nt_range
       nt_extend = option%nt_extend
       dt        = option%dt_out
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
       do iprod = 1, option%nproduct
         is = option%product_state_ids(iprod)
 
         do js = 1, nstate
 
-          ib = boundary%p2b(is, js)
+          ib = b%p2b(is, js)
 
           if (ib == 0) cycle
 
@@ -126,3 +118,6 @@
 
     end subroutine set_product 
 !-----------------------------------------------------------------------
+
+end module mod_analyze_bc
+!=======================================================================

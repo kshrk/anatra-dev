@@ -6,15 +6,13 @@ program main
   use mod_analyze
 
   type(s_input)       :: input
-  type(s_extra_input) :: einput
   type(s_output)      :: output
   type(s_option)      :: option 
-  type(s_timegrid)    :: timegrid 
 
   call show_title
   call show_usage
-  call read_ctrl  (input, einput, output, option, timegrid)
-  call analyze    (input, einput, output, option, timegrid)
+  call read_ctrl  (input, output, option)
+  call analyze    (input, output, option)
   call termination("IEPDYN Analysis")
 
 end program main 
@@ -60,6 +58,8 @@ subroutine show_usage
     write(iw,'("&input_param")')
     write(iw,'(" fcv      = ""cvdata1"" ""cvdata2"" ! Time-series CV data")')
     write(iw,'(" flist_cv = ""list"" ! CV-file list (Either fcv or flist_cv should be specified)")')
+    write(iw,'(" f_unperturbed_id = ""funp"" ! unperturbed-state id and use_for_Rij of each file")')
+    write(iw,'(" f_cQij   = ""cQij"" ! constant Qij (if use_constant_Qij = .true.)")')
     write(iw,'("/")')
     write(iw,'("&output_param")')
     write(iw,'(" fhead         = ""output""  ! header of output file")')
@@ -71,6 +71,7 @@ subroutine show_usage
     write(iw,'(" ! HISTOGRAM-formatted is restart file created with this program when output_histgram = .true.")')
     write(iw,*)
     write(iw,'(" output_histogram       =  .false.       ! create restart files (krhist for Kijk and Rij)")')
+    write(iw,'(" output_level           =  1             ! 0: results, 1: + Kijk, Rij, Mij, P0, 2: + diagnostics")')
     write(iw,'(" use_dissociate_state   =  .false.       ! define dissociate state or not")')
     write(iw,'(" use_reflection_state   =  .false.       ! define reflection state or not")')
     write(iw,'(" use_product_state      =  .false.       ! define product (absorbing) state or not")')
@@ -89,6 +90,7 @@ subroutine show_usage
     write(iw,'(" initial_state_ids      =  2 3           ! Intial state IDs")')
     write(iw,'(" reflection_state_ids   =  4             ! Reflection state IDs")')
     write(iw,'(" product_state_ids      =  1             ! Product (absorbing) state IDs")')
+    write(iw,'(" iseed                  =  0             ! Random seed (<= 0: generated from clock)")')
     write(iw,'("/")')
     write(iw,*)
     write(iw,'("&state")')

@@ -1,3 +1,17 @@
+!=======================================================================
+module mod_analyze_smooth
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_iepdyn_error
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
     subroutine smooth_RK(option, b, f)
 !-----------------------------------------------------------------------
@@ -14,8 +28,8 @@
 
       ! Dummy
       !
-      integer :: istep, is, js, is1, is2, ib, jb, inflx
-      real(8) :: state_sum, rsum, ksum
+      integer :: is, js, is1, is2, ib, jb, inflx
+      real(8) :: rsum, ksum
 
       ! Arrays
       !
@@ -39,7 +53,7 @@
       do js = 1, nstate
         do is = 1, nstate
           rsum = sum(f%R(:, is, js))
-          if (rsum < 1.0d-10) cycle
+          if (rsum < ZeroValue) cycle
           call smooth_histogram(nt_range + 1,   &
                                 f%R(0, is, js), &
                                 wrk(0),         &
@@ -58,7 +72,7 @@
           jb    = b%influx_boundary(inflx, is1)
           js    = b%b2p(1, jb)
           ksum  = sum(f%K(:, is2, jb))
-          if (ksum < 1.0d-10) cycle
+          if (ksum < ZeroValue) cycle
           call smooth_histogram(nt_range + 1,    &
                                 f%K(0, is2, jb), &
                                 wrk(0),          &
@@ -97,8 +111,7 @@ subroutine smooth_histogram(n, x, y, nk)
     !--------------------------------------------------
 
     if (mod(nk,2) == 0 .or. nk < 3) then
-        write(*,*) "ERROR: nk must be an odd integer >= 3."
-        stop
+        call error_stop('Smooth_Histogram', 'smooth_order must be an odd integer >= 3.')
     endif
 
     m = nk/2
@@ -123,7 +136,6 @@ subroutine smooth_histogram(n, x, y, nk)
     !--------------------------------------------------
 
     orig_int = sum(x)
-    !orig_int = sum(x(2:n-1)) + 0.5d0 * (x(1) + x(n))
 
     !--------------------------------------------------
     ! Convolution
@@ -154,7 +166,6 @@ subroutine smooth_histogram(n, x, y, nk)
     !--------------------------------------------------
 
     smooth_int = sum(y)
-    !smooth_int = sum(y(2:n-1)) + 0.5d0*(y(1) + y(n))
 
     if (abs(smooth_int) > tiny(smooth_int)) then
         scale = orig_int / smooth_int
@@ -166,70 +177,6 @@ subroutine smooth_histogram(n, x, y, nk)
 end subroutine smooth_histogram
 
 !!-----------------------------------------------------------------------
-!    subroutine smooth_histogram(n, x, y)
-!!-----------------------------------------------------------------------
-!
-!      implicit none
-!
-!      integer, intent(in) :: n
-!
-!      real(8), intent(in)  :: x(n)
-!      real(8), intent(out) :: y(n)
-!
-!      integer :: i
-!      integer :: j
-!      integer :: idx
-!
-!      real(8), parameter :: kernel(5) = (/ &
-!          1.d0/16.d0, &
-!          4.d0/16.d0, &
-!          6.d0/16.d0, &
-!          4.d0/16.d0, &
-!          1.d0/16.d0 /)
-!
-!      real(8) :: value
-!      real(8) :: sumw
-!      real(8) :: orig_int
-!      real(8) :: smooth_int
-!      real(8) :: scale
-!
-!      !-----------------------------------------
-!      ! Original rectangular integral
-!      !-----------------------------------------
-!
-!      orig_int = sum(x)
-!
-!      do i = 1, n
-!
-!          value = 0.0d0
-!          sumw  = 0.0d0
-!
-!          do j = -2, 2
-!
-!              idx = i + j
-!
-!              if (idx >= 1 .and. idx <= n) then
-!                  value = value + kernel(j+3) * x(idx)
-!                  sumw  = sumw  + kernel(j+3)
-!              endif
-!
-!          enddo
-!
-!          y(i) = value / sumw
-!
-!      enddo
-!
-!      !-----------------------------------------
-!      ! Preserve rectangular integral
-!      !-----------------------------------------
-!
-!      smooth_int = sum(y)
-!
-!      if (abs(smooth_int) > tiny(smooth_int)) then
-!          scale = orig_int / smooth_int
-!          y = y * scale
-!      endif
-!
-!
-!    end subroutine smooth_histogram
-!!-----------------------------------------------------------------------
+
+end module mod_analyze_smooth
+!=======================================================================

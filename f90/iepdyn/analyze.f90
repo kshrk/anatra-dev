@@ -1,271 +1,99 @@
 !=======================================================================
 module mod_analyze
 !=======================================================================
-!$ use omp_lib
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_ctrl
+  use mod_iepdyn_type
   use mod_random
+  use mod_analyze_boundary
+  use mod_analyze_kernel
+  use mod_analyze_rij
+  use mod_analyze_kijk
+  use mod_analyze_mij
+  use mod_analyze_p0
+  use mod_analyze_alias
+  use mod_analyze_fjio
+  use mod_analyze_tinf
+  use mod_analyze_ie_time
+  implicit none
 
-  ! Constants
-  !
-  integer, parameter :: UseForAnyState    = -1
-  integer, parameter :: UseForInsideState = -2 
-
-  ! Structures
-  !
-  type :: s_state
-    integer :: nmol
-    integer :: nstep
-    integer :: unperturbed_id = -1
-    integer :: use_for_Rij    = -1 
-    integer, allocatable :: data(:, :) ! (nstep, nmol)
-  end type s_state
-
-  type :: s_boundary
-    integer :: nboundary
-    logical, allocatable :: is_connected(:, :)
-    integer, allocatable :: p2b(:, :)  ! pair        => boundary id
-    integer, allocatable :: b2p(:, :)  ! boundary id => pair
-    integer, allocatable :: n_influx_boundary(:)
-    integer, allocatable :: influx_boundary(:, :)
-    logical, allocatable :: conv_direc(:)
-
-    logical, allocatable :: is_cQij(:)
-    real(8), allocatable :: cQij(:)
-  end type s_boundary
-
-  type :: s_func
-    integer              :: nstep_tot
-    real(8), allocatable :: K(:, :, :)
-    real(8), allocatable :: M(:, :)
-    real(8), allocatable :: P0(:, :)
-    real(8), allocatable :: R(:, :, :), Rint(:, :, :)
-    real(8), allocatable :: hit_count(:) 
-  end type s_func
-
-  type :: s_fwrk
-    integer :: nkmax     = 50000
-    integer :: nk        = 0
-    integer :: nstep_tot = 0
-    integer, allocatable :: kmesh(:, :, :)
-    real(8), allocatable :: K(:, :)
-    real(8), allocatable :: h(:, :)
-  end type s_fwrk
-
-  type :: s_infprop
-    real(8), allocatable :: prob(:)
-    real(8), allocatable :: fe(:)
-    real(8), allocatable :: fe_pair(:, :)
-    real(8), allocatable :: Sjk(:)
-  end type s_infprop
-
-  type :: s_inpcond
-    integer                             :: nfile
-    integer                             :: nkhist
-    integer                             :: nrhist
-    character(len=MaxChar), allocatable :: histfiles(:) 
-    integer,                allocatable :: unperturbed_ids(:)
-    integer,                allocatable :: use_for_Rij(:)
-    integer,                allocatable :: nfile_each_state(:)
-    integer,                allocatable :: nfile_to_be_read(:)
-    integer,                allocatable :: nlen_each_traj(:)
-    integer,                allocatable :: ista(:)
-    integer,                allocatable :: iend(:)
-  end type s_inpcond
-
-  ! subroutines
-  !
-  public  :: analyze
+  private
+  public :: analyze
 
   contains
+
 !-----------------------------------------------------------------------
-    subroutine analyze(input, einput, output, option, timegrid)
+    subroutine analyze(input, output, option)
+!-----------------------------------------------------------------------
+!
+!  Main driver of IEPDYN
+!
+!   1. Read histograms / time series and compute K, R, M, P0
+!   2. (use_weight_for_Kijk) determine weights of trajectory groups
+!   3. (alias_state_ids)     add aliased states
+!   4. Write functions involved in the integral equations (IEs)
+!   5. (calc_Steady / calc_Pint) solve steady-state or
+!                                time-integrated problems
+!   6. (check_cumulative)    cumulative analysis
+!   7. (extrapolate)         solve IEs on an extended time scale
+!
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_input),       intent(in)    :: input
-      type(s_extra_input), intent(in)    :: einput
       type(s_output),      intent(in)    :: output
       type(s_option),      intent(inout) :: option
-      type(s_timegrid),    intent(in)    :: timegrid 
-
-      ! I/O
-      !
 
       ! Local
       !
-      type(s_func)     :: f, fpatch
+      type(s_func)     :: f
       type(s_inpcond)  :: ic
-      type(s_boundary) :: boundary
-      type(s_cv)       :: cv
-      type(s_state)    :: state
+      type(s_boundary) :: b
       type(s_fwrk)     :: fwrk
       type(s_infprop)  :: ip
-
-      integer :: iseed
-      integer :: nf, niter 
-      logical :: is_gen
-
-      integer :: nstate, nt_range, nboundary
-      logical :: calc_Pint, calc_Steady
-
-      ! Dummy
-      !
-      integer :: iter, jter, istate, ib 
+      type(s_pintprop) :: pp
+      integer          :: iseed
+      logical          :: is_gen
 
       ! Arrays
       !
-      real(8),      allocatable :: Sjk(:, :)
+      real(8), allocatable :: Sjk(:, :)
 
-      ! Setup
-      !
-      fwrk%nkmax  = option%nkmax
-      niter       = option%niter_for_weight
-      nstate      = option%nstate
-      nt_range    = option%nt_range
-      calc_Pint   = option%calc_Pint
-      calc_Steady = option%calc_Steady
 
+      iseed = option%iseed
       call get_seed         (iseed)
       call initialize_random(iseed)
 
-      ! Merge file lists
+      ! Merge file lists and read unperturbed-state ids
       !
       call merge_filelist(input, ic)
-
-      ! Read Unperturbed_ID file 
-      ! (if use_perturbed_traj = .true.)
-      !
-      call setup_perturb(input, option, ic)
+      call setup_perturb (input, option, ic)
 
       ! Calculate Kernels
       !
-      call calc_kernels(input, output, option, ic, boundary, f, fwrk, &
+      call calc_kernels(input, output, option, ic, b, f, fwrk, &
                         set_boundary = .true., verbose = .true.)
 
-      nboundary = boundary%nboundary
-
+      ! Determine weights of trajectory groups
+      ! (if use_weight_for_Kijk = .true.)
+      !
       if (option%use_weight_for_Kijk) then
 
-        option%calc_Pint   = .false.
-        option%calc_Steady = .true.
-
-        call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
-                                   verbose = .false.)
+        call calc_biased_kernels(output, option, ic, b, fwrk, &
+                                 verbose = .false.)
 
         if (option%update_weight) then
-          do iter = 1, niter
-            write(iw,*)
-            write(iw,'("Iteration for determining weights: ", i0)') iter 
-            write(iw,*)
-
-            if (option%weight_type == 0 .or. option%weight_type == 1) then
-              call calc_weighted_kernels(output, option, boundary, ip, f, fwrk)
-              call calc_Mjk_from_Kijk   (option, boundary, f)
-              call check_Kijk           (option, boundary, f)
-              call setup_boundary_cond  (output, option, boundary, f)
-              call reacdyn_pint(output, option, boundary, f, ip, write_steady = .false.)
-              call update_weight        (option, ip)
-
-            else if (option%weight_type == 2) then
-
-              !if (iter == 1) then
-              !  option%weight_type = 0
-              !  do jter = 1, niter 
-              !    call calc_weighted_kernels(option, boundary, fj, f, fwrk)
-              !    call calc_Mjk_from_Kijk   (option, boundary, f)
-              !    call check_Kijk           (option, boundary, f)
-              !    call setup_boundary_cond  (output, option, boundary, f)
-              !    call reacdyn_pint(output, option, boundary, f, ip, write_steady = .false.)
-              !    call update_weight        (option, ip)
-              !  end do
-              !  option%weight_type = 2
-              !end if
-
-              ! Allocate
-              !
-              if (.not. allocated(fpatch%R)) then
-                allocate(fpatch%R   (0:nt_range, nstate, nstate))
-                allocate(fpatch%Rint(0:nt_range, nstate, nstate))
-                allocate(fpatch%P0  (0:nt_range, nstate))
-                allocate(fpatch%K(0:nt_range, nstate, -nboundary:nboundary))
-                allocate(fpatch%M(0:nt_range, -nboundary:nboundary))
-                allocate(fpatch%hit_count(-nboundary:nboundary))
-              end if
-
-              if (.not. allocated(Sjk)) then
-                allocate(Sjk(-nboundary:nboundary, nstate))
-              end if
-
-              Sjk = 0.0d0
-
-              ! Loop for patch
-              !
-
-              do istate = 1, nstate 
-
-                if (ic%nfile_each_state(istate) == 0) cycle
-
-                ! Initialize
-                !
-                fpatch%R         = 0.0d0
-                fpatch%Rint      = 0.0d0
-                fpatch%P0        = 0.0d0
-                fpatch%K         = 0.0d0
-                fpatch%M         = 0.0d0
-                fpatch%hit_count = 0.0d0
-                fpatch%nstep_tot = 0.0d0
-
-                fpatch%K         = f%K
-                fpatch%M         = f%M
-                fpatch%P0        = f%P0
-                fpatch%R         = f%R
-                fpatch%Rint      = f%Rint
-                fpatch%hit_count = f%hit_count
-
-                ! Construct patched kernels
-                !
-                call calc_patch_kernels(istate, output, option, boundary, fpatch)
-                call calc_Mjk_from_Kijk(option, boundary, fpatch)
-                call setup_boundary_cond(output, option, boundary, fpatch)
-                call reacdyn_pint(output, option, boundary, fpatch, ip, write_steady = .false.)
-                Sjk(:, istate) = ip%Sjk(:)
-
-                !write(iw,'("Sjk value for trajectory group ", i0)') istate
-                !write(iw,*)
-                !do ib = -nboundary, nboundary
-                !  if (ib == 0) cycle
-                !  write(iw,'(i5,i5,f20.10)') boundary%b2p(2, ib), boundary%b2p(1, ib), Sjk(ib, istate)
-                !end do
-                !write(iw,*)
-                
-              end do
-
-              call calc_weighted_kernels(output, option, boundary, ip, fpatch, fwrk, Sjk = Sjk)
-              call calc_Mjk_from_Kijk   (option, boundary, fpatch)
-
-              f = fpatch
-
-              call setup_boundary_cond  (output, option, boundary, fpatch)
-              call reacdyn_pint(output, option, boundary, fpatch, ip, write_steady = .false.)
-              call update_weight        (option, ip)
-
-            end if
-          end do
+          call iterate_weights(output, option, ic, b, f, fwrk, ip, Sjk, &
+                               verbose = .true.)
         end if
 
         ! Re-calculate weighted kernels to remove boundary cond.
         !
-        if (option%weight_type == 0 .or. option%weight_type == 1) then
-          call calc_weighted_kernels(output, option, boundary, ip, f, fwrk)
-        else if (option%weight_type == 2) then
-          call calc_weighted_kernels(output, option, boundary, ip, f, fwrk, Sjk = Sjk)
-        end if
-        call calc_Mjk_from_Kijk   (option, boundary, f)
-        call check_Kijk           (option, boundary, f)
+        call finalize_weighted_kernels(output, option, b, f, fwrk, Sjk)
 
         ! Remove temporary files of trajectory-group kernels
         !
@@ -277,200 +105,220 @@ module mod_analyze
           call output_Rij_hist (option, output, f, is_gen)
         end if
 
-        option%calc_Pint   = calc_Pint
-        option%calc_Steady = calc_Steady
-
       end if
 
+      ! Aliased states
+      ! Note: nstate is changed to nstate + nalias in the following routine
+      !
       if (option%nalias > 0) then
-        ! Note: After calling a following subroutine, nstate will be changed to nstate + nalias
-        call add_aliased_states(option, boundary, f, fwrk) 
+        call add_aliased_states(option, b, f, fwrk) 
       end if
 
       ! Write functions involved in the integral equations (IEs) as inputs
       !
-      call write_IEfunc(output, option, boundary, f)
+      call write_IEfunc(output, option, b, f)
 
-      ! Setup boundary conditions 
+      ! Setup boundary conditions and constant Qij
       !
-      call setup_boundary_cond(output, option, boundary, f)
+      call setup_boundary_cond(option, b, f)
+      call setup_constant_Qij (input, option, b)
 
-      ! Setup constant Qij 
-      ! (if use_constant_Qij = .true.)
+      ! Evaluate steady-state or time-integrated properties
+      ! (calc_Steady has priority if both are specified)
       !
-      call setup_constant_Qij(option, boundary)
-
-      ! Evaluate steady-state properties 
-      ! (if check_Pint = .true. or check_Steady = .true.)
-      !
-      if (option%calc_Pint .and. option%calc_Steady) then
-        option%calc_Pint = .false.
+      if (option%calc_Steady) then
+        call solve_steady_state(option, b, f, ip)
+        call write_steady(trim(output%fhead)//'.steady', option, ip)
+      else if (option%calc_Pint) then
+        call solve_time_integral(option, b, f, pp)
+        call write_pint_result(output, option, pp, '')
       end if
-
-      call reacdyn_pint(output, option, boundary, f, ip, write_steady = .true.)
-      option%calc_Pint = calc_Pint
-
-      ! Calculate Block-Average of steady-state properties
-      ! (if check_blockave = .true.)
-      !
-      call calc_blockave(input, output, option, boundary, ic, fwrk)
 
       ! Conduct Cumulative analysis 
       ! (if check_cumulative = .true.)
       !
-      call calc_cumulative(input, output, option, boundary, ip, ic, fwrk)
+      call calc_cumulative(input, output, option, b, ic, fwrk)
 
-      ! Conduct Sensitivity-Error analysis
-      ! (if check_senserr = .true.)
+      ! Time evolution of Pj and Qij on an extended time scale
+      ! by solving IEs (if extrapolate = .true.)
       !
-      call calc_senserr(input, output, option, boundary, ip, ic, fwrk)
-
-
-      ! Extend timescale of Pj by solving IEs
-      ! (if extrapolate = .true.)
-      call reacdyn_tcf(output, option, boundary, f)
+      call solve_ie_time_evolution(output, option, b, f)
 
     end subroutine analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine merge_filelist(input, ic) 
+    subroutine iterate_weights(output, option, ic, b, f, fwrk, ip, Sjk, verbose)
+!-----------------------------------------------------------------------
+!
+!  Self-consistent determination of the weights of trajectory groups.
+!  Each iteration mixes the group kernels with the current weights,
+!  solves the steady-state problem, and updates option%state_weight.
+!
+!   weight_type = 0, 1 : mix group kernels directly
+!   weight_type = 2    : weights include Sjk from patched kernels
+!
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_input),   intent(in)    :: input
-      type(s_inpcond), intent(inout) :: ic
-
-      integer :: nf
-
-
-      ic%nfile = 0 
-      if (input%nkhist == 0) then
-        ic%nfile = input%ncv
-      else
-        ic%nfile = input%nkhist
-      end if
-
-      if (input%nrhist > 0) ic%nfile = ic%nfile + input%nrhist
-      allocate(ic%histfiles(ic%nfile))
-      ic%histfiles = ''
-
-      nf = 0
-      if (input%nkhist == 0) then
-        nf = input%ncv
-        ic%histfiles(1:nf) = input%fcv(1:nf)
-        ic%nkhist          = nf 
-      else
-        write(iw,'("Merge_FileList> fkhist is specified in input_param")')
-        write(iw,'(">> fcv is replaced by fkhist")')
-        nf = input%nkhist
-        ic%histfiles(1:nf) = input%fkhist(1:nf)
-        ic%nkhist          = nf 
-      end if
-
-      ic%nrhist = 0
-      if (input%nrhist > 0) then
-        write(iw,'("Merge_FileList> frhist is specified in input_param")')
-        write(iw,'(">> file list is appended")')
-        ic%histfiles(nf + 1:nf + input%nrhist) = input%frhist(1:input%nrhist)
-        ic%nrhist                              = input%nrhist
-      end if
-
-    end subroutine merge_filelist
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine setup_perturb(input, option, ic) 
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_input),   intent(in)    :: input      
-      type(s_option),  intent(in)    :: option
-      type(s_inpcond), intent(inout) :: ic 
+      type(s_output),       intent(in)    :: output
+      type(s_option),       intent(inout) :: option
+      type(s_inpcond),      intent(in)    :: ic
+      type(s_boundary),     intent(inout) :: b
+      type(s_func),         intent(inout) :: f
+      type(s_fwrk),         intent(inout) :: fwrk
+      type(s_infprop),      intent(inout) :: ip
+      real(8), allocatable, intent(inout) :: Sjk(:, :)
+      logical,              intent(in)    :: verbose
 
       ! Local
       !
-      integer :: nstate, nfile 
+      type(s_func) :: fbc
 
       ! Dummy
       !
-      integer :: is, ifile 
+      integer :: iter
 
 
-      !if (.not. option%use_perturbed_traj) return
+      do iter = 1, option%niter_for_weight
 
-      !write(iw,*)
-      !write(iw,'("Analyze> Read f_unperturbed_id file")')
-      !write(iw,'("Note: unperturbed state info.&
-      !          & is used only if use_perturbed_traj = .true.")')
-
-      ! Setup
-      !
-      nfile  = input%ncv
-      nstate = option%nstate 
-
-      ! Get unperturbed state id for each file
-      !
-      allocate(ic%unperturbed_ids(nfile), ic%use_for_Rij(nfile))
-
-      if (option%unperturbed_id /= NotSpecified) then
-        ic%unperturbed_ids(:) = option%unperturbed_id
-        if (option%use_traj_for_Rij) then
-          ic%use_for_Rij(:) = + 1
+        if (verbose) then
+          write(iw,*)
+          write(iw,'("Iteration for determining weights: ", i0)') iter 
+          write(iw,*)
         end if
-      else
-        call read_f_unperturbed_id(option, nfile, ic%unperturbed_ids, ic%use_for_Rij)
-        do ifile = 1, nfile
-          write(iw,'(3i10)') ifile, ic%unperturbed_ids(ifile), ic%use_for_Rij(ifile)
-        end do
-      end if
-      
-      ! Get # of files for each unperturbed state
-      !
-      allocate(ic%nfile_each_state(nstate))
-      allocate(ic%nfile_to_be_read(nstate))
-      allocate(ic%ista(nstate), ic%iend(nstate))
-      allocate(ic%nlen_each_traj(nstate))
 
-      ic%nfile_each_state = 0
-      do ifile = 1, nfile
-        is                      = ic%unperturbed_ids(ifile)
-        ic%nfile_each_state(is) = ic%nfile_each_state(is) + 1
+        if (option%weight_type == 2) then
+
+          ! f receives the mixed kernels without boundary conditions;
+          ! the steady state is solved for a copy
+          !
+          call update_patch_weighted_kernels(output, option, ic, b, f, fwrk, ip, Sjk)
+          fbc = f
+          call setup_boundary_cond(option, b, fbc)
+          call solve_steady_state       (option, b, fbc, ip)
+
+        else
+
+          call calc_weighted_kernels(output, option, b, f, fwrk)
+          call calc_Mjk_from_Kijk   (option, b, f)
+          if (verbose) call check_Kijk(option, b, f)
+          call setup_boundary_cond  (option, b, f)
+          call solve_steady_state         (option, b, f, ip)
+
+        end if
+
+        call update_weight(option, ip, verbose = verbose)
+
       end do
 
-      ! Initial setting (will not be changed if check_senserr = .false.)
-      !
-      do is = 1, nstate
-        ic%nfile_to_be_read(is) = ic%nfile_each_state(is)  
-      end do
+    end subroutine iterate_weights
+!-----------------------------------------------------------------------
 
-      ! Initial setting (will not be changed if check_blockave = .false.)
-      !
-      do is = 1, nstate
-        ic%ista(is) = 1
-        ic%iend(is) = ic%nfile_each_state(is)
-      end do
+!-----------------------------------------------------------------------
+    subroutine update_patch_weighted_kernels(output, option, ic, b, f, fwrk, ip, Sjk)
+!-----------------------------------------------------------------------
 !
-    end subroutine setup_perturb 
+!  weight_type = 2:
+!  For each trajectory group, the kernels are patched by those of the
+!  group and Sjk of the patched system is computed. The kernels are
+!  then mixed with weights state_weight * Sjk.
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_output),       intent(in)    :: output
+      type(s_option),       intent(in)    :: option
+      type(s_inpcond),      intent(in)    :: ic
+      type(s_boundary),     intent(inout) :: b
+      type(s_func),         intent(inout) :: f
+      type(s_fwrk),         intent(inout) :: fwrk
+      type(s_infprop),      intent(inout) :: ip
+      real(8), allocatable, intent(inout) :: Sjk(:, :)
+
+      ! Local
+      !
+      type(s_func) :: fpatch
+
+      ! Dummy
+      !
+      integer :: istate
+
+
+      if (.not. allocated(Sjk)) then
+        allocate(Sjk(-b%nboundary:b%nboundary, option%nstate))
+      end if
+      Sjk = 0.0d0
+
+      do istate = 1, option%nstate 
+
+        if (ic%nfile_each_state(istate) == 0) cycle
+
+        fpatch = f
+        call calc_patch_kernels (istate, output, option, b, fpatch)
+        call calc_Mjk_from_Kijk (option, b, fpatch)
+        call setup_boundary_cond(option, b, fpatch)
+        call solve_steady_state       (option, b, fpatch, ip)
+        Sjk(:, istate) = ip%Sjk(:)
+
+      end do
+
+      ! Note: components of fpatch other than K and M are those of the
+      !       last patched group
+      !
+      call calc_weighted_kernels(output, option, b, fpatch, fwrk, Sjk = Sjk)
+      call calc_Mjk_from_Kijk   (option, b, fpatch)
+      f = fpatch
+
+    end subroutine update_patch_weighted_kernels
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_IEfunc(output, option, boundary, f) 
+    subroutine finalize_weighted_kernels(output, option, b, f, fwrk, Sjk)
+!-----------------------------------------------------------------------
+!
+!  Re-calculate weighted kernels with the final weights
+!  (to remove the boundary conditions used during the iteration)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_output),       intent(in)    :: output
+      type(s_option),       intent(in)    :: option
+      type(s_boundary),     intent(inout) :: b
+      type(s_func),         intent(inout) :: f
+      type(s_fwrk),         intent(inout) :: fwrk
+      real(8), allocatable, intent(inout) :: Sjk(:, :)
+
+
+      if (option%weight_type == 2) then
+        call calc_weighted_kernels(output, option, b, f, fwrk, Sjk = Sjk)
+      else
+        call calc_weighted_kernels(output, option, b, f, fwrk)
+      end if
+      call calc_Mjk_from_Kijk(option, b, f)
+      call check_Kijk        (option, b, f)
+
+    end subroutine finalize_weighted_kernels
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine write_IEfunc(output, option, b, f) 
 !-----------------------------------------------------------------------
       implicit none
       
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option 
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
 
       write(iw,*)
       write(iw,'("Analyze> Write functions involved in IEs")')
-      call write_Rij   (output, option, boundary, f)
+      call write_Rij   (output, option, b, f)
       call write_P0    (output, option, f)
-      call write_Kijk  (output, option, boundary, f)
-      call write_Mjk   (output, option, boundary, f)
+      call write_Kijk  (output, option, b, f)
+      call write_Mjk   (output, option, b, f)
       write(iw,'(">> Done")')
 
 !
@@ -478,32 +326,13 @@ module mod_analyze
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine setup_boundary_cond(output, option, boundary, f) 
+    subroutine setup_constant_Qij(input, option, b) 
 !-----------------------------------------------------------------------
       implicit none
-      
-      type(s_output),   intent(in)    :: output
+
+      type(s_input),    intent(in)    :: input
       type(s_option),   intent(in)    :: option 
-      type(s_boundary), intent(inout) :: boundary
-      type(s_func),     intent(inout) :: f 
-
-
-      !write(iw,*)
-      !write(iw,'("Analyze> Setup boundary conditions")')
-      call set_reflection(output, option, boundary, f) 
-      call set_product   (output, option, boundary, f)
-      !write(iw,'(">> Done")')
-!
-    end subroutine setup_boundary_cond 
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine setup_constant_Qij(option, boundary) 
-!-----------------------------------------------------------------------
-      implicit none
-      
-      type(s_option),   intent(in)    :: option 
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
 
       ! I/O
       !
@@ -527,37 +356,39 @@ module mod_analyze
 
       ! Setup
       !
-      nb = boundary%nboundary
+      nb = b%nboundary
 
       ! Allocate
       !
-      if (.not. allocated(boundary%is_cQij)) then
-        allocate(boundary%is_cQij(nb))
-        allocate(boundary%cQij(nb))
+      if (.not. allocated(b%is_cQij)) then
+        allocate(b%is_cQij(-nb:nb))
+        allocate(b%cQij(-nb:nb))
       end if
-      boundary%is_cQij = .false.
-      boundary%cQij    = 0.0d0
+      b%is_cQij = .false.
+      b%cQij    = 0.0d0
 
       ! Read
       !
-      call open_file(option%f_cQij, io)
+      if (trim(input%f_cQij) == '') then
+        call error_stop('Setup_Constant_Qij', &
+                        'f_cQij should be specified in input_param if use_constant_Qij = .true.')
+      end if
+      call open_file(input%f_cQij, io)
 
       do while (.true.)
         read(io, '(a)', end = 100) line
         if (line(1:1) == "#") cycle
         read(line, *) is, js, val
 
-        ib = boundary%p2b(is, js)
+        ib = b%p2b(is, js)
         if (ib == 0) then
-          write(iw,'("Setup_Constant_Qij> Error.")')
-          write(iw,'("Constant-Qij value at unconnected (i, j) &
-                     &has been detected")')
-          stop
+          call error_stop('Setup_Constant_Qij', &
+                          'Constant-Qij value at unconnected (i, j) has been detected')
         end if
-        boundary%is_cQij(ib) = .true.
-        boundary%cQij(ib)    = val
+        b%is_cQij(ib) = .true.
+        b%cQij(ib)    = val
 
-        write(iw,'(i5,2x,i5,2x,e15.7)') is, js, boundary%cQij(ib)
+        write(iw,'(i5,2x,i5,2x,e15.7)') is, js, b%cQij(ib)
       end do
 
  100  close(io)
@@ -566,130 +397,42 @@ module mod_analyze
     end subroutine setup_constant_Qij
 !-----------------------------------------------------------------------
 
+
 !-----------------------------------------------------------------------
-    subroutine calc_blockave(input, output, option, boundary, ic, fwrk) 
+    subroutine calc_cumulative(input, output, option, b, ic, fwrk) 
+!-----------------------------------------------------------------------
+!
+!  Cumulative analysis: the steady-state (calc_Steady) or
+!  time-integrated (calc_Pint) properties are computed with an
+!  increasing (cumdirec = INCREASE) or decreasing (DECREASE) number of
+!  trajectory files and written to <fhead>.steady.NNNN / .int.NNNN.
+!  States in is_errex always use all the files.
+!
 !-----------------------------------------------------------------------
       implicit none
      
       type(s_input),    intent(in)    :: input 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
+      type(s_boundary), intent(inout) :: b
       type(s_inpcond),  intent(inout) :: ic 
       type(s_fwrk),     intent(inout) :: fwrk 
 
-      ! I/O
-      !
-      character(len=MaxChar) :: fname
-
       ! Local
       !
-      integer      :: nstate, block_size
-      type(s_func) :: fs
+      type(s_option)   :: opt
+      type(s_func)     :: fs
+      type(s_pintprop) :: pp
+      character(len=8) :: suffix
+      real(8), allocatable :: Sjk(:, :)
 
       ! Dummy
       !
-      integer :: is, iblock
+      integer :: iblock
 
       ! Array
       !
       type(s_infprop), allocatable :: ipse(:)
-
-
-      if (.not. option%check_blockave) return
-
-      write(iw,*)
-      write(iw,'("Analyze> Start Block analysis of steady-state properties")')
-
-      ! Setup
-      !
-      nstate = option%nstate
-
-      ! Allocate
-      !
-      allocate(ipse(option%nblock))
-
-      do iblock = 1, option%nblock
-      
-        write(iw,'("Block ", i0)') iblock
-
-        ! Set Start and End trajectories 
-        !
-        write(iw,'("  File block")')
-        if (option%conv_check_type == ConvCheckTypeNumber) then
-          do is = 1, nstate
-            block_size  = ic%nfile_each_state(is) / option%nblock
-            ic%ista(is) = block_size * (iblock - 1) + 1
-            ic%iend(is) = block_size * iblock
-            write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
-          end do
-          write(iw,*)
-        else if (option%conv_check_type == ConvCheckTypeLength) then
-          do is = 1, nstate
-            ic%nlen_each_traj(is) = ic%nfile_each_state(is) / option%ntraj_each_state(is)
-            block_size            = ic%nlen_each_traj(is)   / option%ncum 
-            ic%ista(is)           = block_size * (iblock - 1) + 1 
-            ic%iend(is)           = block_size * iblock 
-            write(iw,'(2x,"State ", i5, " (trjectory length) : ", i0,2x,i0)') &
-              is, ic%ista(is), ic%iend(is) 
-          end do
-        end if
-
-        ! Calculate Kernels
-        !
-        call calc_kernels(input, output, option, ic, boundary, fs, fwrk, &
-                          set_boundary = .false., verbose = .false.)
-
-        ! Setup Boundary conditions
-        !
-        call set_reflection(output, option, boundary, fs) 
-        call set_product   (output, option, boundary, fs)
-
-        ! Calculate steady-state properties
-        !
-        write(fname,'(a,".steady.",i4.4)') trim(output%fhead), iblock
-        call reacdyn_pint(output, option, boundary, fs, ipse(iblock), &
-                          write_steady = .true., fname_out = fname)
-      end do 
-
-!
-    end subroutine calc_blockave 
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine calc_cumulative(input, output, option, boundary, ip, ic, fwrk) 
-!-----------------------------------------------------------------------
-      implicit none
-     
-      type(s_input),    intent(in)    :: input 
-      type(s_output),   intent(in)    :: output
-      type(s_option),   intent(inout) :: option
-      type(s_boundary), intent(inout) :: boundary
-      type(s_infprop),  intent(inout) :: ip
-      type(s_inpcond),  intent(inout) :: ic 
-      type(s_fwrk),     intent(inout) :: fwrk 
-
-      ! I/O
-      !
-      character(len=MaxChar) :: fname
-
-      ! Local
-      !
-      integer      :: nstate, block_size, ntraj_each, niter
-      logical      :: calc_Pint, calc_Steady 
-      type(s_func) :: fs
-      integer      :: nreflect, reflection_state_ids(MaxStates)
-
-      ! Dummy
-      !
-      integer :: is, js, iblock, itraj, iter
-
-      ! Array
-      !
-      type(s_infprop), allocatable :: ipse(:)
-      logical,         allocatable :: is_dissoc(:)
-      logical,         allocatable :: is_reflect(:)
-      real(8),         allocatable :: state_weight(:)
 
 
       if (.not. option%check_cumulative) return 
@@ -697,1370 +440,267 @@ module mod_analyze
       write(iw,*)
       write(iw,'("Analyze> Start Cumulative analysis of steady-state properties")')
 
-      ! Setup
-      !
-      nstate               = option%nstate
-      niter                = option%niter_for_weight
-      calc_Steady          = option%calc_Steady
-      calc_Pint            = option%calc_Pint
-      nreflect             = option%nreflect
-      reflection_state_ids = option%reflection_state_ids
-
-      ! Allocate
-      !
       allocate(ipse(option%ncum))
-      allocate(is_dissoc(nstate))
-      allocate(is_reflect(nstate))
-      allocate(state_weight(nstate))
-
-      is_dissoc    = option%is_dissoc
-      is_reflect   = option%is_reflect
-      state_weight = option%state_weight_unnorm / sum(option%state_weight_unnorm)
 
       do iblock = 1, option%ncum
       
         write(iw,'("Block ", i0)') iblock
 
-        ! Initialize
+        ! Each block starts from the original settings
         !
-        option%state_weight = state_weight
+        opt              = option
+        opt%state_weight = option%state_weight_unnorm / sum(option%state_weight_unnorm)
 
         ! Set Start and End trajectories 
         !
-        write(iw,'("  File block")')
-        if (option%cumdirec == CumDirecIncrease) then
-          if (option%conv_check_type == ConvCheckTypeNumber) then
-            do is = 1, nstate
-              block_size  = ic%nfile_each_state(is) / option%ncum
-              ic%ista(is) = 1
-              ic%iend(is) = block_size * iblock
-              if (option%is_errex(is)) then
-                ic%ista(is) = 1
-                ic%iend(is) = ic%nfile_each_state(is)
-              end if
-              write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
-            end do
-          else if (option%conv_check_type == ConvCheckTypeLength) then
-            do is = 1, nstate
-              ic%nlen_each_traj(is) = ic%nfile_each_state(is) / option%ntraj_each_state(is)
-              block_size            = ic%nlen_each_traj(is)   / option%ncum 
-              ic%ista(is)           = 1
-              ic%iend(is)           = block_size * iblock
-              if (option%is_errex(is)) then
-                ic%ista(is) = 1
-                ic%iend(is) = ic%nfile_each_state(is)
-              end if
-              write(iw,'(2x,"State ", i5, " (trjectory length) : ", i0,2x,i0)') &
-                is, ic%ista(is), ic%iend(is) 
-            end do
-          end if
-        else if (option%cumdirec == CumDirecDecrease) then
+        call set_cumulative_block(opt, ic, iblock)
 
-          if (option%conv_check_type == ConvCheckTypeNumber) then
-            do is = 1, nstate
-              block_size  = ic%nfile_each_state(is) / option%ncum
-              ic%ista(is) = block_size * (iblock - 1) + 1
-              ic%iend(is) = ic%nfile_each_state(is)
-              if (option%is_errex(is)) then
-                ic%ista(is) = 1
-                ic%iend(is) = ic%nfile_each_state(is)
-              end if
-              write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ic%ista(is), ic%iend(is) 
-            end do
-          else if (option%conv_check_type == ConvCheckTypeLength) then
-            do is = 1, nstate
-              ic%nlen_each_traj(is) = ic%nfile_each_state(is) / option%ntraj_each_state(is)
-              block_size            = ic%nlen_each_traj(is)   / option%ncum 
-              ic%ista(is)           = block_size * (iblock - 1) + 1 
-              ic%iend(is)           = ic%nlen_each_traj(is) 
-              if (option%is_errex(is)) then
-                ic%ista(is) = 1
-                ic%iend(is) = ic%nfile_each_state(is)
-              end if
-              write(iw,'(2x,"State ", i5, " (trjectory length) : ", i0,2x,i0)') &
-                is, ic%ista(is), ic%iend(is) 
-            end do
-          end if
-        end if
-        write(iw,*)
-
-        ! Calculate Kernels
+        ! Calculate Kernels from the files in this block
         !
-        if (iblock == 1) then
-          call calc_kernels(input, output, option, ic, boundary, fs, fwrk, &
-                            set_boundary = .false., verbose = .false.)
-        end if
+        call calc_kernels(input, output, opt, ic, b, fs, fwrk, &
+                          set_boundary = .false., verbose = .false.)
 
-        if (option%use_weight_for_Kijk) then
+        if (opt%use_weight_for_Kijk) then
           if (iblock == 1) then
-            call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
-                                       verbose = .false.)
+            call calc_biased_kernels(output, opt, ic, b, fwrk, &
+                                     verbose = .false.)
           else
-            call calc_biased_kernels  (input, output, option, ic, boundary, fwrk, &
-                                       is_errex = option%is_errex, verbose = .false.)
+            call calc_biased_kernels(output, opt, ic, b, fwrk, &
+                                     is_errex = opt%is_errex, verbose = .false.)
           end if
 
-          option%calc_Steady = .true.
-          option%calc_Pint   = .false.
-          if (option%update_weight) then
-            do iter = 1, niter
-              !write(iw,*)
-              !write(iw,'("Iteration for determining weights: ", i0)') iter 
-              !write(iw,*)
-              call calc_weighted_kernels(output, option, boundary, ip, fs, fwrk)
-              call calc_Mjk_from_Kijk   (option, boundary, fs)
-              !call check_Kijk           (option, boundary, fs)
-              call setup_boundary_cond  (output, option, boundary, fs)
-              call reacdyn_pint(output, option, boundary, fs, ipse(iblock), write_steady = .false.)
-              call update_weight        (option, ipse(iblock), verbose = .false.)
-            end do
+          if (opt%update_weight) then
+            call iterate_weights(output, opt, ic, b, fs, fwrk, ipse(iblock), &
+                                 Sjk, verbose = .false.)
           end if
 
-          ! Re-calculate weighted kernels to remove boundary cond.
-          !
-          call calc_weighted_kernels(output, option, boundary, ip, fs, fwrk)
-          call calc_Mjk_from_Kijk   (option, boundary, fs)
-          call check_Kijk           (option, boundary, fs)
+          call finalize_weighted_kernels(output, opt, b, fs, fwrk, Sjk)
 
         end if
 
-        option%calc_Steady = calc_Steady
-        option%calc_Pint   = calc_Pint
+        ! Solve steady-state or time-integrated problem
+        ! (calc_Pint has priority if both are specified)
+        !
+        if (opt%calc_Pint) then
 
-        if (option%calc_Pint) then
-          do is = 1, nstate
-            if (is_dissoc(is)) then
-              option%is_reflect(is) = .false.
-            end if
-          end do
-          option%nreflect = 0
-          option%reflection_state_ids = NotSpecified
-          js = 0
-          do is = 1, nstate
-            if (option%is_reflect(is)) then
-              js = js + 1
-              option%reflection_state_ids(js) = is 
-            end if
-          end do
-          option%nreflect = js
-          option%calc_Steady = .false.
-          call update_weight(option, ipse(iblock), make_init = .true., verbose = .false.)
+          ! Dissociation states are not reflecting
+          !
+          call remove_dissoc_from_reflection(opt)
 
-          call normalize_Rij(option, fs)
-          call running_integral_Rij(option, fs)
-          call calc_P0_from_Rij    (option, boundary, fs)
+          ! Initial weights from steady-state populations
+          ! (if determined by the weight iteration)
+          !
+          if (allocated(ipse(iblock)%prob)) then
+            call update_weight(opt, ipse(iblock), make_init = .true., verbose = .false.)
+          end if
+
+          call normalize_Rij       (opt, fs)
+          call running_integral_Rij(opt, fs)
+          call calc_P0_from_Rij    (opt, b, fs)
 
         end if
 
         ! Setup Boundary conditions
         !
+        call setup_boundary_cond(opt, b, fs)
 
-        call setup_boundary_cond(output, option, boundary, fs)
-        !call set_reflection(output, option, boundary, fs) 
-        !call set_product   (output, option, boundary, fs)
-
-        ! Calculate steady-state properties
+        ! Calculate time-integrated or steady-state properties
         !
-        if (option%calc_Steady) then
-          write(fname,'(a,".steady.",i4.4)') trim(output%fhead), iblock
-        else if (option%calc_Pint) then
-          write(fname,'(a,".int.",i4.4)')    trim(output%fhead), iblock
+        write(suffix,'(".",i4.4)') iblock
+        if (opt%calc_Pint) then
+          call solve_time_integral(opt, b, fs, pp)
+          call write_pint_result(output, opt, pp, trim(suffix))
+        else if (opt%calc_Steady) then
+          call solve_steady_state(opt, b, fs, ipse(iblock))
+          call write_steady(trim(output%fhead)//'.steady'//trim(suffix), opt, ipse(iblock))
         end if
 
-        call reacdyn_pint(output, option, boundary, fs, ipse(iblock), &
-                          write_steady = .true., fname_out = fname)
-
-        ! Load original boundary settings
-        !
-        option%nreflect             = nreflect
-        option%reflection_state_ids = reflection_state_ids
-        option%is_reflect           = is_reflect
       end do 
 
       if (option%use_weight_for_Kijk) call delete_fj_bin(output, option)
 
-      option%calc_Steady = calc_Steady
-      option%calc_Pint   = calc_Pint
-!
     end subroutine calc_cumulative
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_senserr(input, output, option, boundary, ip, ic, fwrk) 
-!-----------------------------------------------------------------------
-      implicit none
-     
-      type(s_input),    intent(in)    :: input 
-      type(s_output),   intent(in)    :: output
-      type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary
-      type(s_infprop),  intent(inout) :: ip
-      type(s_inpcond),  intent(inout) :: ic 
-      type(s_fwrk),     intent(inout) :: fwrk 
-
-      ! I/O
-      !
-      integer                :: io
-      character(len=MaxChar) :: fname
-
-      ! Local
-      !
-      integer      :: nstate, nfepair
-      type(s_func) :: fs
-
-      ! Dummy
-      !
-      integer :: is, js, ks
-
-      ! Array
-      !
-      type(s_infprop), allocatable :: ipse(:)
-      real(8),         allocatable :: festdev(:)
-
-
-      if (.not. option%check_senserr) return
-
-      write(iw,*)
-      write(iw,'("Analyze> Start Sensitivity analysis of steady-state properties")')
-
-      ! Setup
-      !
-      nstate = option%nstate
-
-      ! Allocate
-      !
-      allocate(ipse(nstate))
-
-      do is = 1, nstate
-
-        allocate(ipse(is)%prob(nstate))
-        allocate(ipse(is)%fe(nstate))
-        allocate(ipse(is)%fe_pair(nstate, nstate))
-
-        ! Initialize
-        !
-        do js = 1, nstate
-          ic%nfile_to_be_read(js) = ic%nfile_each_state(js)
-        end do
-
-        ! Set # of files to be read for specific state
-        !
-        if (option%is_reflect(is) .or. option%is_product(is)) cycle
-        write(iw,'("Checking state ", i0)') is
-        
-        ic%nfile_to_be_read(is) = ic%nfile_to_be_read(is) * 0.5d0 
-
-        ! Calculate Kernels
-        !
-        call calc_kernels(input, output, option, ic, boundary, fs, fwrk, &
-                          set_boundary = .false., verbose = .false.)
-
-        ! Setup Boundary conditions
-        !
-        call set_reflection(output, option, boundary, fs) 
-        call set_product   (output, option, boundary, fs)
-
-        ! Calculate steady-state properties
-        !
-        call reacdyn_pint(output, option, boundary, fs, ipse(is), &
-                          write_steady = .false.)
-
-        if (option%calc_Steady) then
-
-          if (.not. allocated(festdev)) then
-            allocate(festdev(nstate))
-          end if
-
-          festdev(is) = 0.0d0
-          nfepair     = 0
-          do js = 1, nstate - 1
-            if (option%is_reflect(js) .or. option%is_product(js)) cycle 
-            do ks = js + 1, nstate
-              if (option%is_reflect(ks) .or. option%is_product(ks)) cycle
-              nfepair = nfepair + 1
-              festdev(is) = festdev(is) + (ipse(is)%fe_pair(ks, js) - ip%fe_pair(ks, js))**2
-            end do
-          end do
-          festdev(is) = sqrt(festdev(is)/dble(nfepair))
-        end if
-
-      end do
-
-      write(fname,'(a,".senserr")') trim(output%fhead)
-      call open_file(fname, io)
-      do is = 1, nstate
-        if (option%is_reflect(is) .or. option%is_product(is)) cycle
-        write(io,'(i5, f15.7)') is, festdev(is)
-      end do
-      close(io)
-      write(iw,'(">> Done")') 
-!
-    end subroutine calc_senserr
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine get_state(option, cv, state) 
-!-----------------------------------------------------------------------
-      implicit none
-      
-      type(s_option) :: option
-      type(s_cv)     :: cv
-      type(s_state)  :: state
-
-      ! Local
-      !
-      integer :: nmol, ndim, nstep 
-
-      ! Dummy
-      !
-      integer :: istep, imol, idim, jdim, ia, istate
-
-      ! Array
-      !
-      real(8), allocatable :: val(:)
-
-
-      ! Setup
-      !
-      nmol  = option%nmol
-      ndim  = option%ndim
-      nstep = cv%nstep
-
-      state%nmol  = nmol
-      state%nstep = nstep
-
-      allocate(state%data(nstep, nmol))
-      allocate(val(ndim))
-
-      state%data = - 1 
-      do istep = 1, nstep
-        jdim = 0
-        do imol = 1, nmol
-          do idim = 1, ndim
-            jdim      = jdim + 1
-            val(idim) = cv%data(jdim, istep)
-          end do
-
-          do istate = 1, option%nstate
-
-            ia = 0
-            do idim = 1, ndim
-              if (val(idim) >= option%state_def(1, idim, istate) &
-            .and. val(idim) <  option%state_def(2, idim, istate)) then
-                ia = ia + 1
-              end if 
-            end do
-
-            if (ia == ndim) then
-              state%data(istep, imol) = istate  
-            end if
-
-          end do
-
-          if (state%data(istep, imol) == - 1) then
-            write(iw,'("Get_State> Error.")')
-            write(iw,'("State determination failed. &
-                       &Please check state definition.")')
-            stop
-          end if
-
-        end do
-      end do 
-
-    end subroutine get_state
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine read_f_unperturbed_id(option, nfile, unperturbed_ids, use_for_Rij)
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_option), intent(in)    :: option
-      integer,        intent(in)    :: nfile 
-      integer,        intent(inout) :: unperturbed_ids(nfile)
-      integer,        intent(inout) :: use_for_Rij(nfile) 
-
-      ! I/O
-      !
-      integer :: io
-
-      ! Dummy
-      !
-      integer :: ifile
-
-
-      ! Initialize 
-      !
-      unperturbed_ids = 0
-      use_for_Rij     = 0
-
-      ! Read
-      !
-      if (.not. option%is_funp_specified) return
-
-      call open_file(option%f_unperturbed_id, io, stat = 'old')
-      do ifile = 1, nfile
-        read(io,*) unperturbed_ids(ifile), use_for_Rij(ifile) 
-      end do
-      close(io)
-      
-!
-    end subroutine read_f_unperturbed_id 
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine calc_kernels(input, output, option, ic, b, f, fwrk, &
-                            set_boundary, verbose)
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_input),     intent(in)    :: input
-      type(s_output),    intent(in)    :: output
-      type(s_option),    intent(in)    :: option
-      type(s_inpcond),   intent(in)    :: ic
-      type(s_boundary),  intent(inout) :: b
-      type(s_func),      intent(inout) :: f
-      type(s_fwrk),      intent(inout) :: fwrk
-      logical, optional, intent(in)    :: set_boundary
-      logical, optional, intent(in)    :: verbose
-
-      ! I/O
-      !
-      integer                :: io
-      character(len=MaxChar) :: fname 
-
-      ! Local
-      !
-      character(len=MaxChar) :: line
-      integer                :: ndim, nstep, nfile, nstate
-      integer                :: nt_range, unp_id
-      integer                :: nboundary
-      logical                :: is_end
-      logical                :: sb, vb
-      logical                :: is_gen
-
-      type(s_cv)    :: cv
-      type(s_state) :: state
-
-      ! Dummy
-      !
-      integer :: ifile, istep, iseg, is, js, is1, is2, ib, id, idir, ierr
-      integer :: id_traj, ilen
-
-      ! Arrays
-      !
-      integer, allocatable :: ncount_traj(:)
-
-      ! Setup
-      ! 
-      ndim     = option%ndim * option%nmol 
-      nfile    = ic%nfile !input%ncv
-      nstate   = option%nstate
-      nt_range = option%nt_range
-
-      vb = .false.
-      if (present(verbose)) vb = verbose
-
-      ! Allocate some arrays in f structure
-      !
-      if (.not. allocated(f%R)) then
-        allocate(f%R   (0:nt_range, nstate, nstate))
-        allocate(f%Rint(0:nt_range, nstate, nstate))
-        allocate(f%P0  (0:nt_range, nstate))
-      end if
-
-      f%R    = 0.0d0
-      f%Rint = 0.0d0
-      f%P0   = 0.0d0
-
-      ! Allocate work space
-      !
-      if (.not. allocated(fwrk%h)) then
-        allocate(fwrk%h(nstate, nstate))
-        allocate(fwrk%K(0:nt_range, fwrk%nkmax))
-        allocate(fwrk%kmesh(nstate, nstate, nstate))
-        fwrk%nk        = 0
-        fwrk%K         = 0.0d0
-        fwrk%kmesh     = 0
-        fwrk%nstep_tot = 0
-      end if
-      fwrk%K = 0.0d0
-      fwrk%h = 0.0d0
-
-      if (.not. allocated(ncount_traj)) then
-        allocate(ncount_traj(nstate))
-      end if
-      ncount_traj = 0
-
-      if (option%input_type == InputTypeTIMESERIES) then
-
-        do ifile = 1, nfile
-
-          ! For sensitivity analysis
-          !    
-          !if (option%use_perturbed_traj .and. option%check_senserr) then
-          if (option%is_funp_specified .and. option%check_senserr) then
-            id = ic%unperturbed_ids(ifile)
-            if (id > 0) then
-              ncount_traj(id) = ncount_traj(id) + 1
-              if (ncount_traj(id) > ic%nfile_to_be_read(id)) then
-                cycle
-              end if
-            end if
-          end if
-
-          ! For block average or cumulative analysis
-          !    
-          !if (option%use_perturbed_traj .and. (option%check_blockave .or. option%check_cumulative)) then
-          if (option%is_funp_specified .and. (option%check_blockave .or. option%check_cumulative)) then
-
-            if (option%conv_check_type == ConvCheckTypeNumber) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-                if (.not. option%is_errex(id)) then
-                  if (ncount_traj(id) < ic%ista(id) .or. ncount_traj(id) > ic%iend(id)) then
-                    cycle
-                  end if
-                end if
-              end if
-            else if (option%conv_check_type == ConvCheckTypeLength) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-                id_traj         = (ncount_traj(id) - 1) / ic%nlen_each_traj(id) + 1
-                ilen            = ncount_traj(id) - (id_traj - 1) * ic%nlen_each_traj(id)
-                if (.not. option%is_errex(id)) then
-                  if (ilen < ic%ista(id) .or. ilen > ic%iend(id)) then
-                    cycle
-                  end if
-                end if
-              end if
-
-            end if
-          end if
-
-          if (vb) then
-            write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(input%fcv(ifile))
-          end if
-       
-          iseg   = 0
-          is_end = .false.
-          call open_file(input%fcv(ifile), io, stat = 'old')
-          do while (.not. is_end)
-       
-            ! Initialized
-            ! 
-            if (allocated(cv%x)) then
-              call deallocate_cv(cv)
-            end if
-       
-            if (allocated(state%data)) then
-              state%nmol  = 0
-              state%nstep = 0
-              deallocate(state%data)
-            end if
-       
-            ! Read
-            !
-            call read_cv_split(io, ndim, '#SPLIT', cv, is_end)
-       
-            if (cv%nstep /= 0) then
-              iseg = iseg + 1
-              call get_state(option, cv, state)
-       
-              state%unperturbed_id = UseForAnyState 
-              state%use_for_Rij    = -1
-              if (option%use_perturbed_traj) then
-                state%unperturbed_id = ic%unperturbed_ids(ifile)
-                state%use_for_Rij    = ic%use_for_Rij(ifile)
-
-                if (option%is_negper(state%unperturbed_id)) then
-                  state%unperturbed_id = UseForInsideState 
-                end if
-              end if
-       
-              ! Update Connectivity
-              !
-              call get_state_connectivity(output, option, state, b)
-       
-              ! Update R- and K-functions
-              !
-              if (option%init_type == InitTypeP) then
-                if (option%use_rsto_Rij) then
-                  call update_rsto_Rij(option, state, f)
-                else
-                  call update_Rij_wo_normalize(option, state, f)
-                end if
-              end if
-
-              call update_Kijk_wo_normalize(option, state, fwrk)
-
-            end if
-       
-          end do
-       
-          close(io)
-       
-        end do
-
-        if (option%output_histogram) then
-          is_gen = .false.
-          call output_Kijk_hist(option, output, fwrk, is_gen)
-          call output_Rij_hist (option, output, f, is_gen)
-        end if
-
-      else if (option%input_type == InputTypeHISTOGRAM) then
-
-        do ifile = 1, nfile
-
-          if (ifile <= ic%nkhist) then
-
-            ! For sensitivity analysis
-            !    
-            !if (option%use_perturbed_traj .and. option%check_senserr) then
-            if (option%is_funp_specified .and. option%check_senserr) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-
-                if (ncount_traj(id) > ic%nfile_to_be_read(id)) then
-                  cycle
-                end if
-              end if
-            end if
-
-            ! For block average or cumulative analysis
-            !    
-            !if (option%use_perturbed_traj .and. (option%check_blockave .or. option%check_cumulative)) then
-            if (option%is_funp_specified .and. (option%check_blockave .or. option%check_cumulative)) then
-              id = ic%unperturbed_ids(ifile)
-              if (id > 0) then
-                ncount_traj(id) = ncount_traj(id) + 1
-                if (.not. option%is_errex(id)) then
-                  if (ncount_traj(id) < ic%ista(id) .or. ncount_traj(id) > ic%iend(id)) then
-                    cycle
-                  end if
-                end if
-              end if
-            end if
-
-          end if ! ifile <= nkhist 
-
-          if (vb) then
-            !write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(input%fcv(ifile))
-            write(iw,'("Analyze> Read CV file: ", 2x,a)') trim(ic%histfiles(ifile))
-          end if
-
-          iseg   = 0
-          is_end = .false.
-          !call open_file(input%fcv(ifile), io, stat = 'old')
-          call open_file(ic%histfiles(ifile), io, stat = 'old')
-
-          call seek_line(io, 'KIJK', ierr)
-          if (ierr == 0) call update_Kijk_from_hist(io, option, fwrk)
-
-          call seek_line(io, 'RIJ', ierr)
-          if (ierr == 0) call update_Rij_from_hist(io, option, f) 
-            
-          close(io)
-        end do
-        call get_state_connectivity_from_h(option, fwrk%h, b)
-
-        if (vb .and. option%output_histogram) then
-          is_gen = .false.
-          call output_Kijk_hist(option, output, fwrk, is_gen)
-          call output_Rij_hist (option, output, f, is_gen)
-        end if
-
-      end if
-
-      sb = .true.
-      if (present(set_boundary)) then
-        sb = set_boundary
-      end if
-
-      if (sb) then
-
-        ! Show connectivity
-        !
-        if (vb) then
-          write(iw,*)
-          write(iw,'("Analyze> Get Connectivity")')
-          call show_state_connectivity(option, b)
-        end if
-        
-        ! Define boundary
-        !
-        if (vb) then
-          write(iw,*)
-          write(iw,'("Analyze> Define Boundary")')
-        end if
-        call define_boundary(option, b)
-        nboundary = b%nboundary
-        if (vb) write(iw,'(">> Done")')
-
-      end if
-
-      ! Convert arrays
-      !
-      call convert_Kijk_arrays(option, b, fwrk, f)
-
-      ! Normalize R- and K-functions
-      ! 
-      if  (option%init_type == InitTypeP) then
-        call normalize_Rij(option, f)
-      else if (option%init_type == InitTypeQ) then
-        call set_Rij_from_Qij_init(option, f) 
-      end if
-
-      call normalize_Kijk(option, b, f, verbose = vb)
-
-      if (option%use_smoothing) then
-        call smooth_RK(option, b, f)
-      end if
-
-      ! Check Kijk
-      !
-      if (vb) then
-        call check_Kijk(option, b, f)
-      end if
-
-      ! Compute R-integration and P0
-      !
-      if (vb) then
-        write(iw,*)
-        write(iw,'("Analyze> Calculate P0 from Rij")')
-      end if
-
-      if (option%init_type == InitTypeP) then
-        call running_integral_Rij(option, f)
-        call calc_P0_from_Rij    (option, b, f)
-      else if (option%init_type == InitTypeQ) then
-        f%P0 = 0.0d0
-      end if
-      if (vb) write(iw,'(">> Done")')
-
-      ! Compute Mij
-      !
-      if (vb) then
-        write(iw,*)
-        write(iw,'("Analyze> Calculate Mjk from Kijk")')
-      end if
-      call calc_Mjk_from_Kijk(option, b, f)
-      if (vb) write(iw,'(">> Done")')
-
-    end subroutine calc_kernels
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine calc_biased_kernels(input, output, option, ic, b, fwrk, &
-                                   is_errex, verbose)
+    subroutine write_pint_result(output, option, pp, suffix)
 !-----------------------------------------------------------------------
 !
-!  Kernels of each trajectory group (unperturbed_id = istate) are
-!  computed one by one in a work structure fw and written to
-!  <fhead>.fj.<istate>.bin (see analyze_fjio.f90).
-!  States with is_errex(istate) = .true. are skipped; their files from
-!  a previous call are kept and reused.
+!  <fhead>.int<suffix> (and <fhead>.qint<suffix> if init_type = Q)
 !
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_input),     intent(in)    :: input
-      type(s_output),    intent(in)    :: output
-      type(s_option),    intent(in)    :: option
-      type(s_inpcond),   intent(in)    :: ic
-      type(s_boundary),  intent(inout) :: b
-      type(s_fwrk),      intent(inout) :: fwrk
-      logical, optional, intent(in)    :: is_errex(:) 
-      logical, optional, intent(in)    :: verbose
-
-      ! I/O
-      !
-      integer                :: io
-
-      ! Local
-      !
-      integer                :: nstate, nt_range
-      logical                :: vb
-      type(s_func)           :: fw
-
-      ! Dummy
-      !
-      integer :: ifile, id, ierr, istate
-
-      ! Arrays
-      !
-      integer,      allocatable :: ncount_traj(:)
-      logical,      allocatable :: ise(:)
+      type(s_output),   intent(in) :: output
+      type(s_option),   intent(in) :: option
+      type(s_pintprop), intent(in) :: pp
+      character(*),     intent(in) :: suffix
 
 
-      ! Setup
-      ! 
-      nstate   = option%nstate
-      nt_range = option%nt_range
-
-      ! Verbose setting
-      !
-      vb = .false.
-      if (present(verbose)) vb = verbose
-
-      ! Exception setting
-      !
-      allocate(ise(nstate))
-      ise = .false.
-      if (present(is_errex)) then
-        ise = is_errex
+      if (option%init_type == InitTypeQ) then
+        call write_pint(trim(output%fhead)//'.int'//suffix, option, pp, &
+                        fname_qint = trim(output%fhead)//'.qint'//suffix)
+      else
+        call write_pint(trim(output%fhead)//'.int'//suffix, option, pp)
       end if
 
-      ! Work structure (only one group is kept in memory)
-      !
-      allocate(fw%R   (0:nt_range, nstate, nstate))
-      allocate(fw%Rint(0:nt_range, nstate, nstate))
-      allocate(fw%P0  (0:nt_range, nstate))
-
-      ! Allocate work space
-      !
-      if (.not. allocated(fwrk%h)) then
-        allocate(fwrk%h(nstate, nstate))
-        allocate(fwrk%K(0:nt_range, fwrk%nkmax))
-        allocate(fwrk%kmesh(nstate, nstate, nstate))
-        fwrk%nk    = 0
-        fwrk%K     = 0.0d0
-        fwrk%kmesh = 0
-      end if
-      fwrk%K         = 0.0d0
-      fwrk%h         = 0.0d0
-      fwrk%nstep_tot = 0
-
-      allocate(ncount_traj(nstate))
-      ncount_traj = 0
-
-      do istate = 1, nstate
-
-        if (ise(istate)) cycle
-
-        fw%R         = 0.0d0
-        fw%Rint      = 0.0d0
-        fw%P0        = 0.0d0
-        fw%nstep_tot = 0
-
-        fwrk%K         = 0.0d0
-        fwrk%h         = 0.0d0
-        fwrk%nstep_tot = 0
-
-        do ifile = 1, ic%nkhist 
-
-          id = ic%unperturbed_ids(ifile)
-          if (istate /= id) cycle
-
-          ! For sensitivity analysis
-          !    
-          if (option%check_senserr) then
-            if (id > 0) then
-              ncount_traj(id) = ncount_traj(id) + 1
-
-              if (ncount_traj(id) > ic%nfile_to_be_read(id)) then
-                cycle
-              end if
-            else
-              write(iw,'("Error. unperturbed_ids should be >0 if use_weight_for_Kijk = .true.")')
-              stop
-            end if
-          end if
-
-          ! For block average or cumulative analysis
-          !    
-          if (option%check_blockave .or. option%check_cumulative) then
-            if (id > 0) then
-              ncount_traj(id) = ncount_traj(id) + 1
-              if (.not. option%is_errex(id)) then
-                if (ncount_traj(id) < ic%ista(id) .or. ncount_traj(id) > ic%iend(id)) then
-                  cycle
-                end if
-              end if
-            else
-              write(iw,'("Error. unperturbed_ids should be >0 if use_weight_for_Kijk = .true.")')
-              stop
-            end if
-          end if
-
-          call open_file(ic%histfiles(ifile), io, stat = 'old')
-
-          call seek_line(io, 'KIJK', ierr)
-          if (ierr == 0) call update_Kijk_from_hist(io, option, fwrk)
-
-          call seek_line(io, 'RIJ', ierr)
-          if (ierr == 0) call update_Rij_from_hist(io, option, fw) 
-
-          close(io)
-        end do
-        call get_state_connectivity_from_h(option, fwrk%h, b)
-
-        ! Convert arrays
-        !
-        call convert_Kijk_arrays(option, b, fwrk, fw)
-
-        ! Normalize K-function
-        !
-        call normalize_Kijk(option, b, fw, verbose = vb)
-
-        if (option%use_smoothing) then
-          call smooth_RK(option, b, fw)
-        end if
-
-        call check_Kijk(option, b, fw)
-
-        ! Write to file
-        !
-        call write_fj_bin(output, option, b, istate, fw)
-
-      end do
-
-      deallocate(ise, ncount_traj)
-
-    end subroutine calc_biased_kernels
+    end subroutine write_pint_result
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine calc_weighted_kernels(output, option, b, ip, f, fwrk, Sjk)
-!-----------------------------------------------------------------------
-!
-!  Mix trajectory-group kernels into f%K.
-!  The group kernels are read one at a time from <fhead>.fj.<istate>.bin.
-!
-!  - Inclusion of a group is decided per influx boundary jb
-!    (hit_count(jb) > hit_threshold), and the same weight is used for
-!    all exits of (is1, jb). sum_{exits} int K is therefore preserved.
-!  - weight_type = 0 : w = state_weight
-!                  1 : w = state_weight * hit_count(jb) / nstep_tot
-!                  2 : w = state_weight * Sjk(jb, istate)
-!
+    subroutine update_weight(option, ip, make_init, verbose)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_output),    intent(in)    :: output
-      type(s_option),    intent(in)    :: option
-      type(s_boundary),  intent(inout) :: b
+      type(s_option),    intent(inout) :: option
       type(s_infprop),   intent(inout) :: ip
-      type(s_func),      intent(inout) :: f
-      type(s_fwrk),      intent(inout) :: fwrk
-      real(8), optional, intent(inout) :: Sjk(-b%nboundary:b%nboundary, option%nstate)
-
-      ! Local
-      !
-      integer      :: nstate, nt_range, nboundary
-      real(8)      :: dt
-      logical      :: found
-      type(s_func) :: fw
-
-      ! Parameter
-      !
-      real(8), parameter :: hit_threshold = 0.1d0
-
-      ! Dummy
-      !
-      integer :: inflx, ik, js1, is1, is2, ib, jb
-      integer :: istate
-      real(8) :: sw, w, ksum
-
-      ! Arrays
-      !
-      real(8), allocatable :: wsum(:)
-
-
-      ! Setup
-      ! 
-      nstate    = option%nstate
-      nt_range  = option%nt_range
-      dt        = option%dt_out
-      nboundary = b%nboundary 
-
-      if (option%weight_type == 2 .and. .not. present(Sjk)) then
-        write(iw,'("Calc_Weighted_Kernels> Error.")')
-        write(iw,'("Sjk must be given for weight_type = 2. stop.")')
-        stop
-      end if
-
-      if (option%weight_type < 0 .or. option%weight_type > 2) then
-        write(iw,'("Calc_Weighted_Kernels> Error.")')
-        write(iw,'("Unknown weight_type: ", i0, ". stop.")') option%weight_type
-        stop
-      end if
-
-      allocate(wsum(-nboundary:nboundary))
-      wsum   = 0.0d0
-      fwrk%K = 0.0d0
-      f%K    = 0.0d0 
-
-      ! Accumulate weighted kernels group by group
-      !
-      do istate = 1, nstate
-
-        call read_fj_bin(output, option, b, istate, fw, found)
-        if (.not. found) cycle
-
-        do jb = -nboundary, nboundary
-          if (jb == 0) cycle
-
-          ! Group istate has observed entries through jb
-          !
-          if (fw%hit_count(jb) <= hit_threshold) cycle
-
-          if (option%weight_type == 0) then
-            sw = 1.0d0
-          else if (option%weight_type == 1) then
-            if (fw%nstep_tot > 0) then
-              sw = fw%hit_count(jb) / dble(fw%nstep_tot)
-            else 
-              sw = 0.0d0
-            end if
-          else
-            sw = Sjk(jb, istate) 
-          end if
-
-          w        = sw * option%state_weight(istate)
-          wsum(jb) = wsum(jb) + w
-
-          ! All exits is2 of (is1 = b2p(2, jb), jb) at once
-          ! (K(:, is2, jb) is zero for non-neighboring is2)
-          !
-          f%K(:, :, jb) = f%K(:, :, jb) + w * fw%K(:, :, jb)
-        end do
-
-      end do
-
-      ! Normalize
-      !
-      do jb = -nboundary, nboundary
-        if (jb == 0) cycle
-        if (wsum(jb) < 1.0d-10) then 
-          f%K(:, :, jb) = 0.0d0 
-        else
-          f%K(:, :, jb) = f%K(:, :, jb) / wsum(jb)
-        end if 
-      end do
-
-      ! Copy to work arrays
-      !
-      do ib = -nboundary, nboundary
-        if (ib == 0) cycle
-        is1 = b%b2p(1, ib)
-        is2 = b%b2p(2, ib)
-        do inflx = 1, b%n_influx_boundary(is1)
-          jb  = b%influx_boundary(inflx, is1)
-          js1 = b%b2p(1, jb)
-          ik  = fwrk%kmesh(is2, is1, js1)
-          if (ik == 0) cycle
-          fwrk%K(:, ik)  = f%K(:, is2, jb) * 100.0d0 * option%dt
-          fwrk%nstep_tot = 1
-        end do
-      end do
-
-      do ib = -nboundary, nboundary
-        if (ib == 0) cycle
-        is1 = b%b2p(1, ib)
-        is2 = b%b2p(2, ib)
-        if (sum(f%K(:, :, ib)*dt) > 1.0d-5) then
-          fwrk%h(is2, is1) = 100.0d0
-        end if 
-      end do
-
-      ! Report sum_{exits} int K for each influx boundary
-      !
-      if (option%check_Kijk) then
-        write(iw,'("Calc_Weighted_Kernels> sum of int K over exits")')
-        write(iw,'("  state  <- from   :  sum")')
-        do jb = -nboundary, nboundary
-          if (jb == 0) cycle
-          ksum = sum(f%K(:, :, jb)) * dt
-          write(iw,'(2x, i5, 4x, i5, 3x, ": ", f15.7)') b%b2p(2, jb), b%b2p(1, jb), ksum
-        end do
-        write(iw,*)
-      end if
-
-      deallocate(wsum)
-
-    end subroutine calc_weighted_kernels
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine calc_patch_kernels(patch_id, output, option, b, fpatch)
-!-----------------------------------------------------------------------
-!
-!  Replace kernels in fpatch by those of trajectory group patch_id
-!  (read from <fhead>.fj.<patch_id>.bin) where they are available.
-!
-!-----------------------------------------------------------------------
-      implicit none
-
-      integer,           intent(in)    :: patch_id 
-      type(s_output),    intent(in)    :: output
-      type(s_option),    intent(in)    :: option
-      type(s_boundary),  intent(inout) :: b
-      type(s_func),      intent(inout) :: fpatch
-
-      ! Local
-      !
-      integer      :: nboundary
-      real(8)      :: Kint
-      logical      :: found
-      type(s_func) :: fw
-
-      ! Dummy
-      !
-      integer :: inflx, is1, is2, ib, jb
-
-
-      nboundary = b%nboundary 
-
-      call read_fj_bin(output, option, b, patch_id, fw, found)
-      if (.not. found) return
-
-      do ib = -nboundary, nboundary
-        if (ib == 0) cycle
-        is1 = b%b2p(1, ib)
-        is2 = b%b2p(2, ib)
-        do inflx = 1, b%n_influx_boundary(is1)
-          jb   = b%influx_boundary(inflx, is1)
-          Kint = sum(fw%K(:, is2, jb))
-          if (Kint > 1.0d-10) then
-            fpatch%K(:, is2, jb) = fw%K(:, is2, jb)
-          end if
-        end do
-      end do
-
-    end subroutine calc_patch_kernels
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine get_state_connectivity(output, option, state, boundary)
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_output),   intent(in)    :: output
-      type(s_option),   intent(in)    :: option
-      type(s_state),    intent(in)    :: state 
-      type(s_boundary), intent(inout) :: boundary 
-
-      ! Local
-      !
-      integer :: nstate, nmol, nstep
-
-      ! Dummy
-      !
-      integer :: istep, imol
-      integer :: snow, sprev
-
-      ! I/O
-      !
-      integer                :: io
-      character(len=MaxChar) :: fname
-
-
-      ! Setup
-      !
-      nmol   = option%nmol
-      nstate = option%nstate
-      nstep  = state%nstep
-
-      if (.not. allocated(boundary%is_connected)) then
-        allocate(boundary%is_connected(nstate, nstate))
-        boundary%is_connected = .false.
-      end if
-
-      do imol = 1, nmol
-        do istep = 1, nstep
-          snow = state%data(istep, imol)
-          if (istep == 1) then
-            sprev = snow
-            cycle
-          end if
-
-          if (snow /= sprev) then
-            boundary%is_connected(snow,  sprev) = .true. 
-            boundary%is_connected(sprev, snow)  = .true. 
-          end if
-
-          sprev = snow
-
-        end do
-      end do
-
-    end subroutine get_state_connectivity
-!-----------------------------------------------------------------------
-
-!-----------------------------------------------------------------------
-    subroutine get_state_connectivity_from_h(option, h, boundary)
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_option),   intent(in)    :: option 
-      real(8),          intent(in)    :: h(option%nstate, option%nstate)
-      type(s_boundary), intent(inout) :: boundary 
+      logical, optional, intent(in)    :: make_init
+      logical, optional, intent(in)    :: verbose
 
       ! Local
       !
       integer :: nstate
+      real(8) :: wsum
+      logical :: mi, vb
 
       ! Dummy
       !
-      integer :: js, ks 
-
-      ! I/O
-      !
-      integer                :: io
-      character(len=MaxChar) :: fname
+      integer :: is
 
 
       ! Setup
       !
       nstate = option%nstate
 
-      if (.not. allocated(boundary%is_connected)) then
-        allocate(boundary%is_connected(nstate, nstate))
-        boundary%is_connected = .false.
+      vb = .true.
+      if (present(verbose)) then
+        vb = verbose
       end if
 
-      do ks = 1, nstate
-        do js = 1, nstate
-          if (h(js, ks) > 0.999d0) then
-            boundary%is_connected(js,  ks) = .true. 
-            boundary%is_connected(ks,  js) = .true. 
-          end if
-        end do 
-      end do
+      ! Update 
+      !
+      mi = .false.
+      if (present(make_init)) then
+        mi = make_init
+      end if
 
-    end subroutine get_state_connectivity_from_h
+      if (mi) then
+        wsum = 0.0d0
+        do is = 1, nstate
+          if (option%is_initial(is)) then
+            wsum = wsum + ip%prob(is)
+          else
+            ip%prob(is) = 0.0d0
+          end if 
+        end do
+        option%state_weight(:) = ip%prob(:) / wsum
+      else
+        wsum                   = sum(ip%prob(:))
+        option%state_weight(:) = ip%prob(:) / wsum
+      end if
+
+      if (vb) then
+        write(iw,'("[ updated weights ]")')
+        do is = 1, nstate
+          write(iw,'(i5,2x,f20.10)') is, option%state_weight(is)
+        end do
+      end if
+
+    end subroutine update_weight
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine show_state_connectivity(option, boundary)
+    subroutine set_cumulative_block(option, ic, iblock)
+!-----------------------------------------------------------------------
+!
+!  Select files used in block iblock (ic%use_file).
+!  For each unperturbed state with n files (block size n / ncum),
+!    INCREASE : files    1 ... iblock * size
+!    DECREASE : files (iblock - 1) * size + 1 ... n
+!  Files of states in is_errex and files without unperturbed-state id
+!  are always used.
+!
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_option),   intent(in) :: option
-      type(s_boundary), intent(in) :: boundary 
+      type(s_option),  intent(in)    :: option
+      type(s_inpcond), intent(inout) :: ic
+      integer,         intent(in)    :: iblock
 
       ! Local
       !
-      integer :: nstate, nmol
+      integer :: n, block_size
 
       ! Dummy
       !
-      integer :: istep, imol, is, js
-      integer :: snow, sprev
+      integer :: is, ifile
 
-
-      ! Setup
+      ! Arrays
       !
-      nmol   = option%nmol
-      nstate = option%nstate
+      integer :: ista(option%nstate), iend(option%nstate)
 
-      do js = 1, nstate - 1
-        do is = js + 1, nstate
-          if (boundary%is_connected(is, js)) then
-            write(iw,'(i0,2x,i0)') is, js
-          end if
-        end do 
+
+      write(iw,'("  File block")')
+      do is = 1, option%nstate
+
+        n          = ic%nfile_each_state(is)
+        block_size = n / option%ncum
+
+        if (option%is_errex(is)) then
+          ista(is) = 1
+          iend(is) = n
+        else if (option%cumdirec == CumDirecIncrease) then
+          ista(is) = 1
+          iend(is) = block_size * iblock
+        else
+          ista(is) = block_size * (iblock - 1) + 1
+          iend(is) = n
+        end if
+
+        write(iw,'(2x,"State ", i5, " : ", i0,2x,i0)') is, ista(is), iend(is) 
+
+      end do
+      write(iw,*)
+
+      do ifile = 1, ic%nfile
+        is = ic%unperturbed_ids(ifile)
+        if (is <= 0) then
+          ic%use_file(ifile) = .true.
+        else
+          ic%use_file(ifile) = ic%rank_in_state(ifile) >= ista(is) .and. &
+                               ic%rank_in_state(ifile) <= iend(is)
+        end if
       end do
 
-    end subroutine show_state_connectivity
+    end subroutine set_cumulative_block
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine define_boundary(option, boundary)
+    subroutine remove_dissoc_from_reflection(option)
 !-----------------------------------------------------------------------
       implicit none
 
-      type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(inout) :: boundary 
-
-      ! Local
-      !
-      integer :: nstate, nboundary
+      type(s_option), intent(inout) :: option
 
       ! Dummy
       !
-      integer :: is, js, ib, ic 
+      integer :: is, js
 
 
-      ! Setup
-      !
-      nstate = option%nstate
+      where (option%is_dissoc) option%is_reflect = .false.
 
-      if (.not. allocated(boundary%p2b)) then
-        allocate(boundary%p2b(nstate, nstate))
-      end if
-
-      boundary%p2b = 0
-      nboundary    = 0
-      do js = 1, nstate - 1
-        do is = js + 1, nstate
-          if (boundary%is_connected(is, js)) then
-            nboundary            =  nboundary + 1
-            boundary%p2b(is, js) =  nboundary
-            boundary%p2b(js, is) = -nboundary
-          end if
-        end do
+      option%reflection_state_ids = NotSpecified
+      js = 0
+      do is = 1, option%nstate
+        if (option%is_reflect(is)) then
+          js = js + 1
+          option%reflection_state_ids(js) = is 
+        end if
       end do
+      option%nreflect = js
 
-      boundary%nboundary = nboundary
-
-      if (.not. allocated(boundary%b2p)) then
-        allocate(boundary%b2p(2, -nboundary:nboundary))
-      end if
-
-      nboundary    = 0
-      boundary%b2p = 0
-      do js = 1, nstate - 1
-        do is = js + 1, nstate
-          if (boundary%is_connected(is, js)) then
-            nboundary                   = nboundary + 1
-            boundary%b2p(1,  nboundary) = js
-            boundary%b2p(2,  nboundary) = is
-            boundary%b2p(1, -nboundary) = is
-            boundary%b2p(2, -nboundary) = js
-          end if
-        end do
-      end do
-
-      ! Setup influx_boundary
-      !
-      nboundary = boundary%nboundary
-
-      if (.not. allocated(boundary%n_influx_boundary)) then
-        allocate(boundary%n_influx_boundary(nstate))
-        allocate(boundary%influx_boundary(2*nboundary, nstate))
-      end if
-
-      do is = 1, nstate
-        ic = 0
-        do ib = -nboundary, nboundary
-          if (ib == 0) cycle
-          js = boundary%b2p(2, ib)
-          if (js == is) then
-            ic = ic + 1
-            boundary%influx_boundary(ic, is) = ib 
-          end if
-        end do
-        boundary%n_influx_boundary(is) = ic
-      end do
-
-    end subroutine define_boundary 
+    end subroutine remove_dissoc_from_reflection
 !-----------------------------------------------------------------------
-
-    include 'analyze_Rij.f90'
-    include 'analyze_P0.f90'
-    include 'analyze_Kijk.f90'
-    include 'analyze_Mij.f90'
-    include 'analyze_alias.f90'
-    include 'analyze_bc.f90'
-    include 'analyze_smooth.f90'
-    include 'analyze_reacdyn.f90'
-    include 'analyze_pint.f90'
-    include 'analyze_fjio.f90'
 
 end module mod_analyze
 !=======================================================================

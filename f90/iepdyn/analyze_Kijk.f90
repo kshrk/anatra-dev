@@ -1,5 +1,39 @@
+!=======================================================================
+module mod_analyze_kijk
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_iepdyn_error
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  ! Visit to a state found in a time series
+  !
+  type :: s_visit
+    integer :: j       = 0       ! visited state
+    integer :: k       = 0       ! state before entering j
+    integer :: i       = 0       ! state after leaving j (0: not left)
+    integer :: it      = 0       ! residence time in j (units of nt_sparse)
+    logical :: count_h = .true.  ! entry is counted in h_jk
+  end type s_visit
+
+  contains
+
 !-----------------------------------------------------------------------
     subroutine update_Kijk_wo_normalize(option, state, fwrk)
+!-----------------------------------------------------------------------
+!
+!  Accumulate h_jk (# of entries into j from k) and the histogram of
+!  K_ijk(t) (exit to i after staying in j for t, entered from k) from
+!  a state time series. For each molecule,
+!
+!   1. extract_visits      : visits to states from the time series
+!   2. is_selected_entry   : select visits by the unperturbed-state info
+!   3. accumulate_visits   : add selected visits to h and K
+!
 !-----------------------------------------------------------------------
       implicit none
 
@@ -9,186 +43,274 @@
 
       ! Local
       !
-      integer :: nmol, nstate, nstep, nt_range, nt_sparse
-      integer :: unp_id
-      real(8) :: dt
-      logical :: is_final, is_prod, is_dissoc
-      integer :: n_visit_boundaries
+      integer :: nvisit, ista_last, nlong
 
       ! Dummy 
       !
-      integer :: istep, jstep, imol
-      integer :: is, js, ks, ls, ib, jb, ik
-      integer :: it, it_reac, it_diff, nt
-      integer :: ista, iend, ireac
-      integer :: iprod, idissoc
+      integer :: imol, iv
 
       ! Arrays
       !
-      integer, allocatable :: states_visited(:)
+      type(s_visit), allocatable :: visits(:)
+      logical,       allocatable :: selected(:)
 
 
-      ! Setup
-      !
-      nmol             = option%nmol
-      nstate           = option%nstate
-      nstep            = state%nstep
-      unp_id           = state%unperturbed_id
-      nt_range         = option%nt_range
-      nt_sparse        = option%nt_sparse
-      dt               = option%dt_out
+      allocate(visits(state%nstep / option%nt_sparse + 1))
+      allocate(selected(size(visits)))
 
-      ! Allocate 
-      !
-      if (.not. allocated(states_visited)) then
-        allocate(states_visited(nstate))
-      end if
+      nlong = 0
 
-      !fwrk%nstep_tot   = fwrk%nstep_tot + floor(dble(nstep)/nt_sparse) * nt_sparse 
-      !fwrk%nstep_tot   = fwrk%nstep_tot + nstep 
+      do imol = 1, option%nmol
 
-      do imol = 1, nmol
+        call extract_visits(option, state, imol, visits, nvisit, ista_last)
+        if (nvisit == 0) cycle
 
-        ! Initialize
-        !
-        states_visited = 0 
+        fwrk%nstep_tot = fwrk%nstep_tot + ista_last
 
-        ! Search reaction time
-        !
-        ks                 = state%data(1, imol)
-        js                 = ks
-        states_visited(ks) = 1
-
-        ireac    = 0
-        is_final = .false.
-
-        do istep = nt_sparse + 1, nstep, nt_sparse
-
-          is                 = state%data(istep, imol)
-          states_visited(is) = 1
-
-          ! Detect Crossing 
-          !
-          if (is /= js) then
-            ireac = ireac + 1
-           
-            ! First crossing 
-            ! 
-            if (ireac == 1) then
-              ista              = istep - nt_sparse
-              js                = is
-              if (unp_id == js .or. unp_id <= UseForAnyState &
-                .or. is_unp_neighbor(option, ks, unp_id)) then 
-                fwrk%h(js, ks) = fwrk%h(js, ks) + 1.0d0
-              end if
-
-            ! Second and subsequent crossings
-            !
-            else
-              iend    = istep - nt_sparse 
-              it_diff = iend - ista
-              it_diff = int(it_diff / dble(nt_sparse))
-
-              ! Count transition if state j (in i <- j <- k) is unperturbed 
-              !
-              if (unp_id == js .or. unp_id <= UseForAnyState &
-                .or. is_unp_neighbor(option, ks, unp_id)) then
-                ik = fwrk%kmesh(is, js, ks)
-                if (ik == 0) then
-                  fwrk%nk              = fwrk%nk + 1
-                  ik                   = fwrk%nk 
-                  fwrk%kmesh(is, js, ks) = ik
-                  write(iw,'("i j k = ", i5,i5,i5)') is, js, ks
-
-                  if (ik >= fwrk%nkmax) then
-                    write(iw,'("Update_Kijk_wo_Normalize> Error.")')
-                    write(iw,'("# of elements exceeded array size of K &
-                               &specified by nkmax = ", i0)') fwrk%nkmax
-                    write(iw,'("Please specify larger nkmax value in \&option_param section")')
-                    stop
-                  end if
-
-                end if
-
-                if (it_diff > nt_range) then
-                  write(iw,'("Update_kijk_wo_Normalize> Error.")')
-                  write(iw,'("Observed transition time exceeded t_range")')
-                  stop
-                end if
-
-                fwrk%K(it_diff, ik) = fwrk%K(it_diff, ik) + 1.0d0
-
-              end if
-
-              ! Judge whether reaching final record 
-              !
-              if (istep == nstep .or. istep + nt_sparse > nstep) then
-                is_final = .true.
-              end if
-
-              ! Judge whether # of visiting different boundaries exceeds max_visit_boundaries
-              !
-              if (sum(states_visited) - 1 >= option%max_visit_boundaries) then
-                is_final = .true.
-                ls   = ks
-                ks   = js
-                js   = is
-                ista = istep - nt_sparse
-                exit
-              end if
-
-              ! Crossing is counted if remaining records exist 
-              !
-              if (.not. is_final) then
-                if (unp_id == is .or. unp_id <= UseForAnyState &
-                  .or. is_unp_neighbor(option, js, unp_id)) then
-                  fwrk%h(is, js) = fwrk%h(is, js) + 1.0d0
-                end if
-              end if
-
-              ls   = ks
-              ks   = js
-              js   = is
-              ista = istep - nt_sparse
-
-            end if
-
-          end if ! is /= js
+        do iv = 1, nvisit
+          selected(iv) = is_selected_entry(option, state%unperturbed_id, &
+                                           visits(iv)%j, visits(iv)%k)
         end do
 
-        if (ireac == 0) cycle
-
-        fwrk%nstep_tot = fwrk%nstep_tot + ista
-
-        ! Eliminate incomplete events
-        !
-        if (.not. is_final .and. .not. option%is_dissoc(js)) then
-          if (unp_id == js .or. unp_id <= UseForAnyState &
-            .or. is_unp_neighbor(option, ks, unp_id)) then
-            fwrk%h(js, ks) = fwrk%h(js, ks) - 1.0d0
-          end if 
-        end if
+        call accumulate_visits(option, visits(1:nvisit), selected(1:nvisit), fwrk, nlong)
 
       end do
+
+      if (nlong > 0) then
+        write(iw,'("Update_kijk_wo_Normalize> Warning: ", i0, " visit(s) of dissociate &
+                  &states exceeded t_range; their exits are not counted in K_ijk")') nlong
+        write(iw,'("  (treated as not returning, as a series that ends in a dissociate &
+                  &state; the entries are counted in h_jk)")')
+      end if
 
     end subroutine update_Kijk_wo_normalize
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine update_Kijk_from_hist(io, option, fwrk)
+    subroutine extract_visits(option, state, imol, visits, nvisit, ista_last)
+!-----------------------------------------------------------------------
+!
+!  Extract visits to states from the time series of molecule imol.
+!  A visit starts with an entry into state j from state k (the first
+!  state of the series is not an entry). If the molecule leaves j to i,
+!  i and the residence time (in units of nt_sparse) are stored.
+!
+!  count_h = .false. for an entry that is not followed by enough
+!  records: an entry at the last record, or a final visit which ends
+!  with the series (except for dissociation states).
+!  Scanning stops when the # of visited states exceeds
+!  max_visit_boundaries.
+!
+!  ista_last : start step of the last residence (for nstep_tot)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option), intent(in)    :: option
+      type(s_state),  intent(in)    :: state
+      integer,        intent(in)    :: imol
+      type(s_visit),  intent(inout) :: visits(:)
+      integer,        intent(out)   :: nvisit
+      integer,        intent(out)   :: ista_last
+
+      ! Local
+      !
+      integer :: nstep, nt_sparse
+      integer :: is, js, ks, ista
+      logical :: is_final
+
+      ! Dummy
+      !
+      integer :: istep
+
+      ! Arrays
+      !
+      logical :: visited(option%nstate)
+
+
+      nstep     = state%nstep
+      nt_sparse = option%nt_sparse
+
+      nvisit    = 0
+      ista_last = 0
+      is_final  = .false.
+      visited   = .false.
+
+      js          = state%data(1, imol)
+      visited(js) = .true.
+      ista        = 0
+
+      do istep = nt_sparse + 1, nstep, nt_sparse
+
+        is          = state%data(istep, imol)
+        visited(is) = .true.
+
+        if (is == js) cycle
+
+        ! Leaving js (except for the first state of the series)
+        !
+        if (nvisit > 0) then
+          visits(nvisit)%i  = is
+          visits(nvisit)%it = int((istep - nt_sparse - ista) / dble(nt_sparse))
+
+          if (istep + nt_sparse > nstep) is_final = .true.
+
+          if (count(visited) - 1 >= option%max_visit_boundaries) then
+            is_final = .true.
+            ista     = istep - nt_sparse
+            exit
+          end if
+        end if
+
+        ! Entering is from js
+        !
+        ks     = js
+        js     = is
+        ista   = istep - nt_sparse
+        nvisit = nvisit + 1
+        visits(nvisit) = s_visit(j = js, k = ks, i = 0, it = 0, &
+                                 count_h = .not. is_final)
+
+      end do
+
+      if (nvisit == 0) return
+
+      ista_last = ista
+
+      ! The last visit is incomplete if the series ends during the visit
+      !
+      if (.not. is_final .and. .not. option%is_dissoc(js)) then
+        visits(nvisit)%count_h = .false.
+      end if
+
+    end subroutine extract_visits
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function is_selected_entry(option, unp_id, j, k)
+!-----------------------------------------------------------------------
+!
+!  An entry into j from k is used if
+!   - the trajectory is not perturbed (unp_id <= UseForAnyState), or
+!   - j is the unperturbed state, or
+!   - k is the unperturbed state (if unperturbed_neighbor = .true.)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      logical                    :: is_selected_entry
+      type(s_option), intent(in) :: option
+      integer,        intent(in) :: unp_id
+      integer,        intent(in) :: j, k
+
+
+      is_selected_entry = unp_id <= UseForAnyState                      &
+                     .or. j == unp_id                                   &
+                     .or. (option%unperturbed_neighbor .and. k == unp_id)
+
+    end function is_selected_entry
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine accumulate_visits(option, visits, selected, fwrk, nlong)
+!-----------------------------------------------------------------------
+!
+!  A visit of a dissociate state longer than t_range is not added to
+!  K_ijk (it is counted in nlong; the entry is still counted in h_jk),
+!  as a series ending in a dissociate state.  For other states, a
+!  residence time longer than t_range is an error.
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      type(s_option), intent(in)    :: option
+      type(s_visit),  intent(in)    :: visits(:)
+      logical,        intent(in)    :: selected(:)
+      type(s_fwrk),   intent(inout) :: fwrk
+      integer,        intent(inout) :: nlong
+
+      ! Local
+      !
+      integer :: ik
+
+      ! Dummy
+      !
+      integer :: iv
+
+
+      do iv = 1, size(visits)
+
+        if (.not. selected(iv)) cycle
+
+        associate (v => visits(iv))
+
+          if (v%count_h) then
+            fwrk%h(v%j, v%k) = fwrk%h(v%j, v%k) + 1.0d0
+          end if
+
+          if (v%i == 0) cycle
+
+          if (v%it > option%nt_range) then
+            if (option%is_dissoc(v%j)) then
+              nlong = nlong + 1
+              cycle
+            end if
+            write(iw,'("Update_kijk_wo_Normalize> i j k = ", 3i5, &
+                      &", residence time ", i0, " > nt_range ", i0, " (units of nt_sparse)")') &
+                      v%i, v%j, v%k, v%it, option%nt_range
+            call error_stop('Update_kijk_wo_Normalize', &
+                            'Observed transition time exceeded t_range')
+          end if
+
+          ik = get_kmesh_id(fwrk, v%i, v%j, v%k, verbose = .true.)
+
+          fwrk%K(v%it, ik) = fwrk%K(v%it, ik) + 1.0d0
+
+        end associate
+
+      end do
+
+    end subroutine accumulate_visits
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function get_kmesh_id(fwrk, is, js, ks, verbose)
+!-----------------------------------------------------------------------
+!
+!  Index of K_{is js ks} in fwrk%K (registered if new)
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer                     :: get_kmesh_id
+      type(s_fwrk), intent(inout) :: fwrk
+      integer,      intent(in)    :: is, js, ks
+      logical,      intent(in)    :: verbose
+
+      ! Local
+      !
+      integer :: ik
+
+
+      ik = fwrk%kmesh(is, js, ks)
+      if (ik == 0) then
+        ik                     = new_fwrk_column(fwrk)
+        fwrk%kmesh(is, js, ks) = ik
+        if (verbose) write(iw,'("i j k = ", i5,i5,i5)') is, js, ks
+      end if
+
+      get_kmesh_id = ik
+
+    end function get_kmesh_id
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine update_Kijk_from_hist(io, fwrk)
 !-----------------------------------------------------------------------
       implicit none
 
       integer,          intent(in)    :: io
-      type(s_option),   intent(in)    :: option
       type(s_fwrk),     intent(inout) :: fwrk
-
-      ! Local
-      !
-      integer :: nmol, nstep, nt_range, nt_sparse
-      integer :: unp_id
-      real(8) :: dt
-      logical :: is_final, is_prod, is_dissoc
 
       ! Dummy 
       !
@@ -214,21 +336,7 @@
           fwrk%nstep_tot = fwrk%nstep_tot + istep 
         else if (trim(typ) == 'K') then
           read(line,*) typ, is, js, ks, istep, val
-          ik = fwrk%kmesh(is, js, ks)
-          if (ik == 0) then
-            fwrk%nk              = fwrk%nk + 1
-            ik                   = fwrk%nk
-            fwrk%kmesh(is, js, ks) = ik
-
-            if (ik >= fwrk%nkmax) then
-              write(iw,'("Update_Kijk_wo_Normalize> Error.")')
-              write(iw,'("# of elements exceeded array size of K &
-                         &specified by nkmax = ", i0)') fwrk%nkmax
-              write(iw,'("Please specify larger nkmax value in \&option_param section")')
-              stop
-            end if
-
-          end if
+          ik = get_kmesh_id(fwrk, is, js, ks, verbose = .false.)
           fwrk%K(istep, ik) = fwrk%K(istep, ik) + val
         end if 
       end do
@@ -238,12 +346,12 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine convert_Kijk_arrays(option, boundary, fwrk, f)
+    subroutine convert_Kijk_arrays(option, b, fwrk, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_fwrk),     intent(inout) :: fwrk
       type(s_func),     intent(inout) :: f
 
@@ -258,7 +366,7 @@
       ! Setup
       !
       nstate    = option%nstate
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
       nt_range  = option%nt_range
 
       ! Allocate
@@ -275,14 +383,14 @@
       !
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
-        is1             = boundary%b2p(1, ib)
-        is2             = boundary%b2p(2, ib)
+        is1             = b%b2p(1, ib)
+        is2             = b%b2p(2, ib)
         f%hit_count(ib) = fwrk%h(is2, is1)
 
-        do inflx = 1, boundary%n_influx_boundary(is1)
-          jb   = boundary%influx_boundary(inflx, is1)
-          js1  = boundary%b2p(1, jb)
-          js2  = boundary%b2p(2, jb)
+        do inflx = 1, b%n_influx_boundary(is1)
+          jb   = b%influx_boundary(inflx, is1)
+          js1  = b%b2p(1, jb)
+          js2  = b%b2p(2, jb)
           ik   = fwrk%kmesh(is2, is1, js1)
           if (ik == 0) cycle
           f%K(:, is2, jb) = fwrk%K(:, ik)
@@ -293,12 +401,12 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine normalize_Kijk(option, boundary, f, verbose)
+    subroutine normalize_Kijk(option, b, f, verbose)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),    intent(in)    :: option
-      type(s_boundary),  intent(in)    :: boundary
+      type(s_boundary),  intent(in)    :: b
       type(s_func),      intent(inout) :: f
       logical, optional, intent(in)    :: verbose 
 
@@ -311,7 +419,7 @@
 
       ! Dummy
       !
-      integer :: istep, is, is1, is2, js, ib
+      integer :: is1, is2, ib
       real(8) :: state_sum
 
 
@@ -320,7 +428,7 @@
       nstate    = option%nstate
       nt_range  = option%nt_range
       nstate    = option%nstate
-      nboundary = boundary%nboundary 
+      nboundary = b%nboundary 
       dt        = option%dt_out
 
       vb = .true.
@@ -334,11 +442,11 @@
           cycle
         end if
 
-        is1       = boundary%b2p(1, ib)
-        is2       = boundary%b2p(2, ib)
+        is1       = b%b2p(1, ib)
+        is2       = b%b2p(2, ib)
         state_sum = f%hit_count(ib)
 
-        if (state_sum < 1.0d-10) then
+        if (state_sum < ZeroValue) then
           f%K(:, :, ib) = 0.0d0
         else 
           f%K(:, :, ib) = f%K(:, :, ib) / (state_sum * dt) 
@@ -355,11 +463,10 @@
             cycle
           end if
         
-          is1 = boundary%b2p(1, ib)
-          is2 = boundary%b2p(2, ib)
+          is1 = b%b2p(1, ib)
+          is2 = b%b2p(2, ib)
         
           write(iw,'(i5,i5," : ", f20.10)') is2, is1, f%hit_count(ib) 
-          !write(iw,'(i5,i5," from K : ", f20.10)') is2, is1, sum(f%K(:, :, ib)) * f%hit_count(ib) * dt
         end do
         write(iw,*)
       end if
@@ -369,13 +476,13 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine write_Kijk(output, option, boundary, f)
+    subroutine write_Kijk(output, option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_output),   intent(in)    :: output
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(in)    :: f
 
       ! I/O
@@ -389,17 +496,16 @@
 
       ! Dummy
       !
-      integer :: is, js, is1, is2, ib, id, istep
+      integer :: js, is1, is2, ib, id, istep
 
 
-      if (.not. option%output_Kijk)  return
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !
       nstate    = option%nstate
       nt_range  = option%nt_range
-      nboundary = boundary%nboundary
+      nboundary = b%nboundary
 
 
       write(fname, '(a,".Kijk")') trim(output%fhead)
@@ -413,11 +519,11 @@
           cycle
         end if
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         do js = 1, nstate
-          if (boundary%is_connected(js, is2)) then
+          if (b%is_connected(js, is2)) then
             write(io,'(" # Col. ", i0, " Kijk : ", i0, " <= ", i0, " < ", i0)')  &
               id + 1, js, is2, is1
 
@@ -436,11 +542,11 @@
             cycle
           end if
 
-          is1 = boundary%b2p(1, ib)
-          is2 = boundary%b2p(2, ib)
+          is1 = b%b2p(1, ib)
+          is2 = b%b2p(2, ib)
 
           do js = 1, nstate
-            if (boundary%is_connected(js, is2)) then
+            if (b%is_connected(js, is2)) then
               write(io,'(e15.7,2x)', advance = 'no') f%K(istep, js, ib)
             end if 
           end do
@@ -453,12 +559,12 @@
 !-----------------------------------------------------------------------
 
 !-----------------------------------------------------------------------
-    subroutine check_Kijk(option, boundary, f)
+    subroutine check_Kijk(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f 
 
       ! Local
@@ -468,18 +574,18 @@
 
       ! Dummy
       !
-      integer :: istep, is, is1, is2, js, ib
+      integer :: is1, is2, js, ib
       real(8) :: state_sum
 
 
-      if (.not. option%check_Kijk) return
+      if (option%output_level < OutputDiagnose) return
 
       ! Setup
       !
       nstate    = option%nstate
       nt_range  = option%nt_range
       nstate    = option%nstate
-      nboundary = boundary%nboundary 
+      nboundary = b%nboundary 
       dt        = option%dt_out
 
       do ib = -nboundary, nboundary
@@ -488,32 +594,30 @@
           cycle
         end if
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         state_sum = 0.0d0
         do js = 1, nstate
-          if (boundary%is_connected(js, is2)) then
-            state_sum = state_sum + sum(f%K(:, js, ib)) * dt
+          if (b%is_connected(js, is2)) then
+            state_sum = state_sum + time_integral(f%K(:, js, ib), dt)
           end if
         end do
         write(iw,'("Kint value at Boundary ", i5, i5, " : ", f15.7)') &
               is2, is1, state_sum
-        !write(iw,'("Hist value at Boundary ", i5, i5, " : ", f15.7)') &
-        !      is2, is1, f%hit_count(ib)
       end do
 
       write(iw,*)
       do ib = -nboundary, nboundary
         if (ib == 0) cycle
 
-        is1 = boundary%b2p(1, ib)
-        is2 = boundary%b2p(2, ib)
+        is1 = b%b2p(1, ib)
+        is2 = b%b2p(2, ib)
 
         do js = 1, nstate
-          if (boundary%is_connected(js, is2)) then
+          if (b%is_connected(js, is2)) then
             write(iw,'("Kint for ", i5, i5, i5," : ", f15.7)') &
-                    js, is2, is1, sum(f%K(:, js, ib)) * dt
+                    js, is2, is1, time_integral(f%K(:, js, ib), dt)
           end if
         end do
       end do
@@ -541,24 +645,20 @@
       character(len=MaxChar) :: fname
       integer                :: nt_range
       integer                :: nstate
-      real(8)                :: hsum, val
+      real(8)                :: val
 
       ! Dummy
       !
       integer :: is, js, ks, istep, ik
 
 
-      if (.not. option%output_Kijk) return 
 
       ! Setup
       !
       nstate   = option%nstate
       nt_range = option%nt_range
 
-      hsum = sum(fwrk%h(:, :))
-      if (hsum < 0.999d0) then
-        return
-      end if
+      if (all(fwrk%h == 0.0d0)) return
 
       write(fname,'(a,".khist")') trim(output%fhead)
       call open_file(fname, io)
@@ -567,10 +667,9 @@
 
       do ks = 1, nstate
       do js = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         val = fwrk%h(js, ks)
-        if (val >= 0.999d0) then
-          write(io, '("H", 2x, i5, 2x, i5, 2x, f20.10)') js, ks, val 
+        if (val /= 0.0d0) then
+          write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
         end if
       end do
       end do
@@ -578,13 +677,12 @@
       do ks = 1, nstate
       do js = 1, nstate
       do is = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         ik = fwrk%kmesh(is, js, ks)
         if (ik == 0) cycle
         do istep = 0, nt_range
           val = fwrk%K(istep, ik) 
-          if (val >= 1.0d-10) then
-            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, f20.10)') is, js, ks, istep, val
+          if (val /= 0.0d0) then
+            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, ks, istep, val
           end if
         end do 
       end do
@@ -607,10 +705,9 @@
 
       do ks = 1, nstate
       do js = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         val = fwrk%h(js, ks)
-        if (val >= 0.999d0) then
-          write(io, '("H", 2x, i5, 2x, i5, 2x, f20.10)') js, ks, val 
+        if (val /= 0.0d0) then
+          write(io, '("H", 2x, i5, 2x, i5, 2x, es24.16)') js, ks, val 
         end if
       end do
       end do
@@ -618,13 +715,12 @@
       do ks = 1, nstate
       do js = 1, nstate
       do is = 1, nstate
-        if (option%calc_Kijk_specific_init .and. .not. option%is_Kijk_init(ks)) cycle
         ik = fwrk%kmesh(is, js, ks)
         if (ik == 0) cycle
         do istep = 0, nt_range
           val = fwrk%K(istep, ik) 
-          if (val >= 1.0d-10) then
-            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, f20.10)') is, js, ks, istep, val
+          if (val /= 0.0d0) then
+            write(io, '("K", 2x, i5, 2x, i5, 2x, i5, 2x, i10, 2x, es24.16)') is, js, ks, istep, val
           end if
         end do 
       end do
@@ -638,22 +734,5 @@
     end subroutine output_Kijk_hist
 !-----------------------------------------------------------------------
 
-!-----------------------------------------------------------------------
-    function is_unp_neighbor(option, js, unp_id)
-!-----------------------------------------------------------------------
-      implicit none
-
-      type(s_option), intent(in) :: option
-      integer,        intent(in) :: js
-      integer,        intent(in) :: unp_id
-
-      logical :: is_unp_neighbor
-
-      
-      is_unp_neighbor = .false.
-      if (.not. option%unperturbed_neighbor) return 
-      if (js == unp_id) is_unp_neighbor = .true.
-
-    end function is_unp_neighbor
-!-----------------------------------------------------------------------
-
+end module mod_analyze_kijk
+!=======================================================================

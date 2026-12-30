@@ -128,6 +128,14 @@ def main():
             print("flist_cv cannot be empty.")
         fcv = None
 
+    use_perturbed = ask_bool("perturbed", "whether input files come from perturbed (biased) dynamics", False)
+    if use_perturbed:
+        while True:
+            f_unperturbed_id = input("[f_unperturbed_id: list file of unperturbed state ID and Rij-flag for each input file]: ").strip()
+            if f_unperturbed_id:
+                break
+            print("f_unperturbed_id cannot be empty.")
+
     # =========================
     # output_param
     # =========================
@@ -140,7 +148,21 @@ def main():
     # =========================
     print("\n[option_param]")
 
-    use_perturbed_traj   = ask_bool        ("use_perturbed_traj",   "whether input files come from perturbed dynamics", False) 
+    while True:
+        input_type = input("[input_type: TIMESERIES or HISTOGRAM (default: TIMESERIES)]: ").strip().upper() or "TIMESERIES"
+        if input_type in ["TIMESERIES", "HISTOGRAM"]:
+            break
+        print("Please enter TIMESERIES or HISTOGRAM.")
+
+    output_histogram     = ask_bool        ("output_histogram",     "write restart files (krhist)", False)
+    output_level         = ask_int         ("output_level",         "0: results, 1: + Kijk, Rij, Mij, P0, 2: + diagnostics", 1)
+
+    use_weight_for_Kijk  = False
+    if use_perturbed and input_type == "HISTOGRAM":
+        use_weight_for_Kijk = ask_bool     ("use_weight_for_Kijk",  "determine weights of trajectory groups self-consistently", True)
+        if use_weight_for_Kijk:
+            niter_for_weight = ask_int     ("niter_for_weight",     "# of iterations for the weights", 10)
+
     use_dissociate_state = ask_bool        ("use_dissociate_state", "define dissociate state or not", False)
     use_reflection_state = ask_bool        ("use_reflection_state", "define reflection state or not", False)
     use_product_state    = ask_bool        ("use_product_state",    "define product (absorbing) state or not", False)
@@ -160,9 +182,6 @@ def main():
     if extrapolate:
         t_extend         = ask_float       ("t_extend",             "Extended timescale for P- and Q-functions", 100.0)
         dt_tcfout        = ask_float       ("dt_tcfout",            "Time grid for outputting P- and Q-functions", 2.0)
-
-    if use_perturbed_traj:
-        f_unperturbed_id = input("[list file that contains unperturbed state ID and Rij-flag for each input file]: ").strip() or ""
 
     initial_state_ids = ask_int_list("initial_state_ids", "Initial state IDs")
 
@@ -245,6 +264,8 @@ def main():
         items.append(("fcv", format_str_list(fcv)))
     if flist_cv is not None:
         items.append(("flist_cv", f'"{flist_cv}"'))
+    if use_perturbed:
+        items.append(("f_unperturbed_id", f'"{f_unperturbed_id}"'))
     print_aligned_namelist("input_param", items)
 
     # output_param
@@ -255,7 +276,9 @@ def main():
 
     # option_param
     items = [
-        ("use_perturbed_traj",   bool_to_fortran(use_perturbed_traj)),
+        ("input_type",           f'"{input_type}"'),
+        ("output_histogram",     bool_to_fortran(output_histogram)),
+        ("output_level",         str(output_level)),
         ("use_dissociate_state", bool_to_fortran(use_dissociate_state)),
         ("use_reflection_state", bool_to_fortran(use_reflection_state)),
         ("use_product_state",    bool_to_fortran(use_product_state)),
@@ -271,8 +294,9 @@ def main():
         ("initial_state_ids",    format_int_list(initial_state_ids)),
     ]
 
-    if use_perturbed_traj:
-        items.append(("f_unperturbed_id",     f'"{f_unperturbed_id}"'))
+    if use_weight_for_Kijk:
+        items.append(("use_weight_for_Kijk",  bool_to_fortran(True)))
+        items.append(("niter_for_weight",     str(niter_for_weight)))
 
     if extrapolate:
         items.append(("t_extend",             str(t_extend)))

@@ -3,6 +3,7 @@ module mod_ctrl
 !=======================================================================
   use mod_util
   use mod_const
+  use mod_iepdyn_error
   use mod_input
   use mod_output
   use mod_cv
@@ -28,10 +29,15 @@ module mod_ctrl
   character(*), parameter, public :: CumDirecTypes(2) = (/'INCREASE', &
                                                           'DECREASE'/)
 
-  integer,      parameter, public :: ConvCheckTypeNumber = 1 
-  integer,      parameter, public :: ConvCheckTypeLength = 2
-  character(*), parameter, public :: ConvCheckTypes(2)   = (/'NUMBER', &
-                                                             'LENGTH'/)
+
+  ! output_level
+  !   0 : results only (.steady, .int, .pj, ...)
+  !   1 : + functions involved in the IEs (.Kijk, .Rij, .Mij, .P0)
+  !   2 : + diagnostics of K in the log
+  !
+  integer,      parameter, public :: OutputResult   = 0
+  integer,      parameter, public :: OutputIEFunc   = 1
+  integer,      parameter, public :: OutputDiagnose = 2
 
   integer,      parameter, public :: InitTypeP = 1 
   integer,      parameter, public :: InitTypeQ = 2
@@ -41,8 +47,6 @@ module mod_ctrl
   ! structures
   !
   type :: s_option
-    logical :: use_perturbed_traj      = .false.
-    logical :: use_traj_for_Rij        = .false.
     logical :: use_reflection_state    = .false.
     logical :: use_product_state       = .false.
     logical :: use_dissociate_state    = .false.
@@ -52,25 +56,18 @@ module mod_ctrl
     logical :: use_smoothing           = .false.
     logical :: unperturbed_neighbor    = .false.
     logical :: output_histogram        = .false.
-    logical :: output_KRtcf            = .true.
-    logical :: output_Rij              = .true.
-    logical :: output_Kijk             = .true.
     logical :: extrapolate             = .false.
     logical :: calc_Pint               = .false.
     logical :: calc_Steady             = .false.
-    logical :: check_Kijk              = .false.
-    logical :: check_senserr           = .false.
-    logical :: check_blockave          = .false.
     logical :: check_cumulative        = .false.
-    logical :: calc_Kijk_specific_init = .false.
     logical :: update_weight           = .true.
 
     integer :: input_type           = InputTypeTimeSeries
     integer :: errex_type           = ErrexTypeExclude 
     integer :: cumdirec             = CumDirecIncrease
-    integer :: conv_check_type      = ConvCheckTypeNumber
     integer :: weight_type          = 0 ! 0: only w, 1: w and s (Temporary)
     integer :: init_type            = InitTypeP
+    integer :: output_level         = OutputIEFunc
 
     integer :: nmol                               = NotSpecified 
     integer :: ndim                               = NotSpecified 
@@ -80,26 +77,19 @@ module mod_ctrl
     integer :: dissociate_state_ids   (MaxStates) = NotSpecified
     integer :: initial_state_ids      (MaxStates) = NotSpecified
     integer :: err_exception_state_ids(MaxStates) = NotSpecified
-    integer :: ntraj_each_state       (MaxStates) = NotSpecified
-    integer :: neglect_unperturbed_ids(MaxStates) = NotSpecified
     integer :: alias_state_ids        (MaxStates) = NotSpecified
-    integer :: unperturbed_id                     = NotSpecified
-    integer :: Kijk_init_ids          (MaxStates) = NotSpecified  
-    integer :: nkmax                              = 1000
-    integer :: nblock                             = 5
     integer :: ncum                               = 10
     integer :: smooth_order                       = 5
     integer :: niter_for_weight                   = 10
     integer :: max_visit_boundaries               = 100000000
+    integer :: iseed                              = 0
 
     ! File names 
     !
-    character(len=MaxChar) :: f_unperturbed_id = ''
-    character(len=MaxChar) :: f_cQij           = ''
 
     ! for free-energy calculation 
     !
-    real(8)              :: temperature  = 298.0d0
+    real(8)              :: temperature  = 300.0d0
 
     ! for time scale definition
     !
@@ -120,9 +110,7 @@ module mod_ctrl
     integer              :: ndissoc      = 0
     integer              :: ninitial     = 0
     integer              :: nselect      = 0
-    integer              :: nnegper      = 0
     integer              :: nalias       = 0
-    integer              :: nKijk_init   = 0
 
     real(8)              :: dt_out
     integer              :: nstep        = 0
@@ -131,33 +119,17 @@ module mod_ctrl
     integer              :: nt_extend    = 0
     integer              :: nt_tcfout    = 0
 
-    logical              :: is_funp_specified = .false.
 
     logical, allocatable :: is_initial  (:)
     logical, allocatable :: is_product  (:)
     logical, allocatable :: is_reflect  (:)
     logical, allocatable :: is_dissoc   (:)
     logical, allocatable :: is_errex    (:)
-    logical, allocatable :: is_negper   (:) 
-    logical, allocatable :: is_Kijk_init(:)
     real(8), allocatable :: state_def   (:, :, :)
     real(8), allocatable :: state_weight(:)
     real(8), allocatable :: state_weight_unnorm(:)
 
   end type s_option
-
-  type s_extra_input
-    character(len=MaxChar) :: f_connect   = ''
-    character(len=MaxChar) :: f_init_d    = ''
-    character(len=MaxChar) :: f_rbin_head = ''
-    character(len=MaxChar) :: f_kbin_head = ''
-  end type s_extra_input
-
-  type :: s_timegrid
-    integer :: ng
-    real(8), allocatable :: val(:)
-    integer, allocatable :: ind(:)
-  end type s_timegrid
 
   ! subroutines
   !
@@ -166,19 +138,19 @@ module mod_ctrl
   private :: read_ctrl_state
   private :: show_input
   private :: show_output
+  private :: ids_to_mask
+  private :: get_opt_or_stop
 
   contains
 
 !-----------------------------------------------------------------------
-    subroutine read_ctrl(input, einput, output, option, timegrid)
+    subroutine read_ctrl(input, output, option)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_input),       intent(out) :: input
-      type(s_extra_input), intent(out) :: einput
       type(s_output),      intent(out) :: output
       type(s_option),      intent(out) :: option 
-      type(s_timegrid),    intent(out) :: timegrid 
 
       ! I/O
       !
@@ -197,7 +169,7 @@ module mod_ctrl
       call show_input       (input)
       call read_ctrl_output (io, output)
       call show_output      (output)
-      call read_ctrl_option (io, option, timegrid)
+      call read_ctrl_option (io, option)
       call read_ctrl_state  (io, option)
       if (option%init_type == InitTypeQ) then
         call read_ctrl_Qij_init (io, option)
@@ -208,18 +180,14 @@ module mod_ctrl
 !-----------------------------------------------------------------------
 !
 !-----------------------------------------------------------------------
-    subroutine read_ctrl_option(io, option, timegrid)
+    subroutine read_ctrl_option(io, option)
 !-----------------------------------------------------------------------
       implicit none
 !
-      integer, parameter :: ndim_max = 3 
 !
       integer,          intent(in)  :: io
       type(s_option),   intent(out) :: option
-      type(s_timegrid), intent(out) :: timegrid
 
-      logical :: use_perturbed_traj      = .false.
-      logical :: use_traj_for_Rij        = .false.
       logical :: use_reflection_state    = .false.
       logical :: use_product_state       = .false.
       logical :: use_dissociate_state    = .false.
@@ -229,27 +197,18 @@ module mod_ctrl
       logical :: use_smoothing           = .false.
       logical :: unperturbed_neighbor    = .false.
       logical :: output_histogram        = .false.
-      logical :: output_KRtcf            = .true.
       logical :: extrapolate             = .false.
-      logical :: output_Rij              = .true.
-      logical :: output_Kijk             = .true.
       logical :: calc_Pint               = .false.
       logical :: calc_Steady             = .false.
-      logical :: check_Kijk              = .false.
-      logical :: check_senserr           = .false.
-      logical :: check_blockave          = .false.
       logical :: check_cumulative        = .false.
-      logical :: calc_Kijk_specific_init = .false.
       logical :: update_weight           = .true.
 
       character(len=MaxChar) :: input_type       = 'TIMESERIES'
       character(len=MaxChar) :: errex_type       = 'EXCLUDE'
       character(len=MaxChar) :: cumdirec         = 'INCREASE'
-      character(len=MaxChar) :: conv_check_type  = 'NUMBER'
       character(len=MaxChar) :: init_type        = 'P'
-      character(len=MaxChar) :: f_unperturbed_id = ''
-      character(len=MaxChar) :: f_cQij           = ''
       integer                :: weight_type      = 0
+      integer                :: output_level     = OutputIEFunc
       
       integer :: nmol                               = NotSpecified
       integer :: ndim                               = NotSpecified
@@ -259,38 +218,31 @@ module mod_ctrl
       integer :: dissociate_state_ids   (MaxStates) = NotSpecified
       integer :: initial_state_ids      (MaxStates) = NotSpecified
       integer :: err_exception_state_ids(MaxStates) = NotSpecified
-      integer :: ntraj_each_state       (MaxStates) = NotSpecified
-      integer :: neglect_unperturbed_ids(MaxStates) = NotSpecified
       integer :: alias_state_ids        (MaxStates) = NotSpecified
-      integer :: unperturbed_id                     = NotSpecified
-      integer :: Kijk_init_ids          (MaxStates) = NotSpecified
-      integer :: nkmax                              = 1000
-      integer :: nblock                             = 5
+      integer :: nkmax                              = 0    ! obsolete (ignored)
       integer :: ncum                               = 10
       integer :: smooth_order                       = 5
       integer :: niter_for_weight                   = 10
       integer :: max_visit_boundaries               = 100000000
+      integer :: iseed                              = 0
       real(8) :: temperature                        = 300.0d0
-      real(8) :: dt
-      real(8) :: t_sparse
-      real(8) :: t_range
-      real(8) :: t_extend
-      real(8) :: dt_tcfout
+      real(8) :: dt                                 = - 1.0d0
+      real(8) :: t_sparse                           = - 1.0d0
+      real(8) :: t_range                            = - 1.0d0
+      real(8) :: t_extend                           = - 1.0d0
+      real(8) :: dt_tcfout                          = - 1.0d0
 
       ! Local
       !
-      integer :: nreflect = 0, nproduct = 0, ndissoc = 0, ninitial = 0, nselect = 0
-      integer :: nerrex   = 0, nnegper  = 0, nalias  = 0, nKijk_init = 0
+      integer :: nreflect = 0, nproduct = 0, ndissoc = 0, ninitial = 0
+      integer :: nerrex   = 0, nalias  = 0
 
       ! Dummy
       !
-      integer :: i, j, it, id
-      integer :: iopt, ierr
+      integer :: i, id
 
 
       namelist /option_param/       &
-        use_perturbed_traj,         &
-        use_traj_for_Rij,           &
         use_reflection_state,       &
         use_product_state,          &
         use_dissociate_state,       &
@@ -300,26 +252,17 @@ module mod_ctrl
         use_smoothing,              &
         unperturbed_neighbor,       &
         output_histogram,           &
-        output_KRtcf,               &
-        output_Kijk,                &
-        output_Rij,                 &
+        output_level,               &
         extrapolate,                &
-        check_Kijk,                 &
-        check_senserr,              &
-        check_blockave,             &
         check_cumulative,           &
-        calc_Kijk_specific_init,    &
         update_weight,              &
         calc_Pint,                  &
         calc_Steady,                &
         input_type,                 &
         errex_type,                 &
         cumdirec,                   &
-        conv_check_type,            &
         init_type,                  &
         weight_type,                &
-        f_unperturbed_id,           &
-        f_cQij,                     &
         nmol,                       &
         ndim,                       &
         nstate,                     &
@@ -328,17 +271,13 @@ module mod_ctrl
         dissociate_state_ids,       &
         initial_state_ids,          &
         err_exception_state_ids,    &
-        ntraj_each_state,           &
-        neglect_unperturbed_ids,    &
         alias_state_ids,            &
-        unperturbed_id,             &
-        Kijk_init_ids,              &
         nkmax,                      &
-        nblock,                     &
         ncum,                       &
         smooth_order,               &
         niter_for_weight,           &
         max_visit_boundaries,       &
+        iseed,                      &
         temperature,                &
         dt,                         &
         t_sparse,                   &
@@ -353,7 +292,6 @@ module mod_ctrl
       write(iw,'(">> Option section parameters")')
       write(iw,'("input_type           = ", a)')     trim(input_type)
 
-      write(iw,'("use_perturbed_traj   = ", a)')   get_tof(use_perturbed_traj)
       write(iw,'("use_reflection_state = ", a)')   get_tof(use_reflection_state)
       write(iw,'("use_product_state    = ", a)')   get_tof(use_product_state)
       write(iw,'("use_dissociate_state = ", a)')   get_tof(use_dissociate_state)
@@ -363,24 +301,15 @@ module mod_ctrl
       write(iw,'("update_weight        = ", a)')   get_tof(update_weight)
       write(iw,'("use_smoothing        = ", a)')   get_tof(use_smoothing)
       write(iw,'("output_histogram     = ", a)')   get_tof(output_histogram)
-      write(iw,'("output_KRtcf         = ", a)')   get_tof(output_KRtcf)
-      write(iw,'("output_Kijk          = ", a)')   get_tof(output_Kijk)
-      write(iw,'("output_Rij           = ", a)')   get_tof(output_Rij)
-      write(iw,'("check_Kijk           = ", a)')   get_tof(check_Kijk)
-      write(iw,'("check_senserr        = ", a)')   get_tof(check_senserr)
-      write(iw,'("check_blockave       = ", a)')   get_tof(check_blockave)
-      write(iw,'("calc_Kijk_specific_init = ", a)') get_tof(calc_Kijk_specific_init)
+      write(iw,'("output_level         = ", i0)')  output_level
       write(iw,'("calc_Pint            = ", a)')   get_tof(calc_Pint)
       write(iw,'("calc_Steady          = ", a)')   get_tof(calc_Steady)
-      write(iw,'("f_unperturbed_id     = ", a)')   trim(f_unperturbed_id)
-      write(iw,'("f_cQij               = ", a)')   trim(f_cQij)
 
       write(iw,'("extrapolate          = ", a)')      get_tof(extrapolate)
       write(iw,'("nmol                 = ", i0)')     nmol
       write(iw,'("ndim                 = ", i0)')     ndim
       write(iw,'("nstate               = ", i0)')     nstate
       write(iw,'("temperature          = ", f20.10)') temperature
-      write(iw,'("nblock               = ", i0)')     nblock
       write(iw,'("smooth_order         = ", i0)')     smooth_order
       write(iw,'("niter_for_weight     = ", i0)')     niter_for_weight
       write(iw,'("max_visit_boundaries = ", i0)')     max_visit_boundaries 
@@ -394,15 +323,7 @@ module mod_ctrl
       end if
 
       if (nstate == NotSpecified) then
-        write(iw,*)
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nstate should be specified.")')
-        stop
-      end if
-
-      option%is_funp_specified = .false.
-      if (trim(f_unperturbed_id) /= '') then
-        option%is_funp_specified = .true.
+        call error_stop('Read_Ctrl_Option', 'nstate should be specified.')
       end if
 
       ! Alias states
@@ -410,164 +331,39 @@ module mod_ctrl
       nalias = 0
       write(iw,*)
       do i = 1, MaxStates
-        if (alias_state_ids(i) /= NotSpecified) then
-          write(iw,'("alias_state_ids  ", i0, " : ", i0)') i + nstate, alias_state_ids(i)
-          nalias = nalias + 1
+        if (alias_state_ids(i) == NotSpecified) exit
+        if (alias_state_ids(i) < 1 .or. alias_state_ids(i) > nstate .or. &
+            count(alias_state_ids(1:i) == alias_state_ids(i)) > 1) then
+          call error_stop('Read_Ctrl_Option', &
+                          'alias_state_ids contains an invalid or duplicated id: '//str(alias_state_ids(i)))
         end if
+        write(iw,'("alias_state_ids  ", i0, " : ", i0)') i + nstate, alias_state_ids(i)
+        nalias = nalias + 1
       end do
 
-      ! Reflection
+      if (nalias > 0 .and. check_cumulative) then
+        call error_stop('Read_Ctrl_Option', &
+                        'alias_state_ids can not be used with check_cumulative = .true.')
+      end if
+
+      ! State ids -> logical masks
       !
-      allocate(option%is_reflect(nstate + nalias))
-      option%is_reflect = .false.
+      call ids_to_mask('reflection_state_ids',    reflection_state_ids,    &
+                       use_reflection_state, nstate + nalias, option%is_reflect,   nreflect)
+      call ids_to_mask('product_state_ids',       product_state_ids,       &
+                       use_product_state,    nstate + nalias, option%is_product,   nproduct)
+      call ids_to_mask('dissociate_state_ids',    dissociate_state_ids,    &
+                       use_dissociate_state, nstate + nalias, option%is_dissoc,    ndissoc)
+      call ids_to_mask('initial_state_ids',       initial_state_ids,       &
+                       .true.,               nstate + nalias, option%is_initial,   ninitial)
 
-      if (use_reflection_state) then
-        nreflect = 0
-        write(iw,*)
-        do i = 1, MaxStates
-          if (reflection_state_ids(i) /= NotSpecified)  then
-            write(iw,'("reflection_state_ids  ", i0, " : ", i0)') i, reflection_state_ids(i)
-            option%is_reflect(reflection_state_ids(i)) = .true.
-            nreflect                                   = nreflect + 1
-          else
-            exit
-          end if
-        end do
-
-      end if
-
-      ! Product
+      ! Keywords -> integer ids
       !
-      allocate(option%is_product(nstate + nalias))
-      option%is_product = .false.
+      option%init_type       = get_opt_or_stop('init_type',       init_type,       InitTypes)
+      option%input_type      = get_opt_or_stop('input_type',      input_type,      InputTypes)
+      option%errex_type      = get_opt_or_stop('errex_type',      errex_type,      ErrexTypes)
+      option%cumdirec        = get_opt_or_stop('cumdirec',        cumdirec,        CumDirecTypes)
 
-      if (use_product_state) then
-        nproduct = 0
-        write(iw,*)
-        do i = 1, MaxStates
-          if (product_state_ids(i) /= NotSpecified)  then
-            write(iw,'("product_state_ids  ", i0, " : ", i0)') i, product_state_ids(i)
-            option%is_product(product_state_ids(i)) = .true.
-            nproduct                                = nproduct + 1
-          else
-            exit
-          end if
-        end do
-      end if
-
-      ! Dissociate
-      !
-      allocate(option%is_dissoc(nstate + nalias))
-      option%is_dissoc = .false.
-
-      if (use_dissociate_state) then
-        ndissoc = 0
-        write(iw,*)
-        do i = 1, MaxStates
-          if (dissociate_state_ids(i) /= NotSpecified)  then
-            write(iw,'("dissociate_state_ids  ", i0, " : ", i0)') i,  dissociate_state_ids(i)
-            option%is_dissoc(dissociate_state_ids(i)) = .true.
-            ndissoc                                   = ndissoc + 1
-          else
-            exit
-          end if
-        end do
-      end if
-
-      ! Initial
-      !
-      ninitial = 0
-      write(iw,*)
-      do i = 1, MaxStates
-        if (initial_state_ids(i) /= NotSpecified) then
-          write(iw,'("initial_state_ids  ", i0, " : ", i0)') i, initial_state_ids(i)
-          ninitial = ninitial + 1
-        else
-          exit
-        end if
-      end do
-
-      allocate(option%is_initial(nstate + nalias))
-      option%is_initial = .false.
-      do i = 1, ninitial 
-        option%is_initial(initial_state_ids(i)) = .true. 
-      end do
-
-      ! Neglect Perturbation 
-      !
-      nnegper = 0
-      write(iw,*)
-      do i = 1, MaxStates
-        if (neglect_unperturbed_ids(i) /= NotSpecified) then
-          write(iw,'("neglect_unperturbed_ids  ", i0, " : ", i0)') i, neglect_unperturbed_ids(i)
-          nnegper = nnegper + 1
-        else
-          exit
-        end if
-      end do
-
-      allocate(option%is_negper(nstate + nalias))
-      option%is_negper = .false.
-      do i = 1, nnegper 
-        option%is_negper(neglect_unperturbed_ids(i)) = .true. 
-      end do
-
-      ! Kijk_init 
-      !
-      nKijk_init = 0
-      write(iw,*)
-      do i = 1, MaxStates
-        if (Kijk_init_ids(i) /= NotSpecified) then
-          write(iw,'("Kijk_init_ids  ", i0, " : ", i0)') i, Kijk_init_ids(i)
-          nKijk_init = nKijk_init + 1
-        else
-          exit
-        end if
-      end do
-
-      allocate(option%is_Kijk_init(nstate + nalias))
-      option%is_Kijk_init = .false.
-      do i = 1, nKijk_init
-        option%is_Kijk_init(Kijk_init_ids(i)) = .true. 
-      end do
-
-      iopt = get_opt(init_type, InitTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("init_type = ",a," is not available.")') trim(init_type)
-      end if
-      option%init_type = iopt
-      
-      iopt = get_opt(input_type, InputTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("input_type = ",a," is not available.")') trim(input_type)
-      end if
-      option%input_type = iopt
-
-      iopt = get_opt(errex_type, ErrexTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("errex_type = ",a," is not available.")') trim(errex_type)
-      end if
-      option%errex_type = iopt
-
-      iopt = get_opt(cumdirec, CumDirecTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("cumdirec = ",a," is not available.")') trim(cumdirec)
-      end if
-      option%cumdirec = iopt
-
-      iopt = get_opt(conv_check_type, ConvCheckTypes, ierr)
-      if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("conv_check_type = ",a," is not available.")') trim(conv_check_type)
-      end if
-      option%conv_check_type = iopt
-
-      option%use_perturbed_traj      = use_perturbed_traj
-      option%use_traj_for_Rij        = use_traj_for_Rij  ! works if unperturbed_id is specified
       option%use_reflection_state    = use_reflection_state
       option%use_product_state       = use_product_state
       option%use_dissociate_state    = use_dissociate_state
@@ -577,22 +373,14 @@ module mod_ctrl
       option%use_smoothing           = use_smoothing
       option%unperturbed_neighbor    = unperturbed_neighbor
       option%output_histogram        = output_histogram
-      option%output_KRtcf            = output_KRtcf
-      option%output_Kijk             = output_Kijk
-      option%output_Rij              = output_Rij
+      option%output_level            = output_level
       option%extrapolate             = extrapolate
-      option%check_Kijk              = check_Kijk
-      option%check_senserr           = check_senserr
-      option%check_blockave          = check_blockave
       option%check_cumulative        = check_cumulative
-      option%calc_Kijk_specific_init = calc_Kijk_specific_init
       option%update_weight           = update_weight
       option%calc_Pint               = calc_Pint
       option%calc_Steady             = calc_Steady
       option%weight_type             = weight_type
 
-      option%f_unperturbed_id        = f_unperturbed_id
-      option%f_cQij                  = f_cQij
 
       option%nmol                    = nmol
       option%ndim                    = ndim
@@ -610,29 +398,22 @@ module mod_ctrl
       option%ninitial                = ninitial
       option%initial_state_ids       = initial_state_ids
 
-      option%nnegper                 = nnegper
-      option%neglect_unperturbed_ids = neglect_unperturbed_ids
 
       option%nalias                  = nalias
       option%alias_state_ids         = alias_state_ids
 
-      option%nKijk_init              = nKijk_init
-      option%Kijk_init_ids           = Kijk_init_ids
 
-      option%unperturbed_id          = unperturbed_id
-      option%nkmax                   = nkmax
-      option%nblock                  = nblock
       option%ncum                    = ncum
       option%smooth_order            = smooth_order
       option%niter_for_weight        = niter_for_weight
       option%max_visit_boundaries    = max_visit_boundaries
+      option%iseed                   = iseed
       option%temperature             = temperature
       option%dt                      = dt
       option%t_sparse                = t_sparse
       option%t_range                 = t_range
       option%t_extend                = t_extend
       option%dt_tcfout               = dt_tcfout
-      option%ntraj_each_state        = ntraj_each_state
 
       ! Error exception states (hidden options)
       ! is_errex(is) = .true.  ---> exclude state is for error estimation
@@ -656,6 +437,14 @@ module mod_ctrl
 
       ! Setup time grids
       !
+      if (option%dt <= 0.0d0 .or. option%t_range <= 0.0d0) then
+        call error_stop('Read_Ctrl_Option', 'dt and t_range should be specified.')
+      end if
+
+      if (option%extrapolate .and. option%t_extend <= 0.0d0) then
+        call error_stop('Read_Ctrl_Option', 't_extend should be specified if extrapolate = .true.')
+      end if
+
       if (option%t_sparse <= 0.0d0) then
         option%t_sparse = option%dt
       end if
@@ -667,9 +456,6 @@ module mod_ctrl
       option%nt_sparse = nint(option%t_sparse / option%dt)
       option%dt_out    = option%dt * option%nt_sparse
 
-      !option%nt_range  = nint(option%t_range   / option%dt)
-      !option%nt_extend = nint(option%t_extend  / option%dt)
-      !option%nt_tcfout = nint(option%dt_tcfout / option%dt) 
       option%nt_range  = nint(option%t_range   / option%dt_out)
       option%nt_extend = nint(option%t_extend  / option%dt_out)
       option%nt_tcfout = nint(option%dt_tcfout / option%dt_out) 
@@ -680,123 +466,60 @@ module mod_ctrl
       write(iw,'("nt_sparse            = ", i0)')     option%nt_sparse
       write(iw,'("nt_tcfout            = ", i0)')     option%nt_tcfout
 
-      allocate(timegrid%val(0:option%nt_range)) 
-      allocate(timegrid%ind(0:option%nt_range))
-
-      timegrid%ng = option%nt_range
-
-      do it = 0, option%nt_range
-        timegrid%ind(it) = option%nt_sparse * it
-        timegrid%val(it) = option%dt_out    * it
-      end do 
-      
       ! Check
       !
       if (nmol == NotSpecified) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nmol shouldb be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'nmol should be specified.')
       end if
 
       if (ndim == NotSpecified) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("ndim shouldb be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Option', 'ndim should be specified.')
       end if
 
-      if (nstate == NotSpecified) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nstate shouldb be specified.")')
-        stop
+      if (output_level < OutputResult .or. output_level > OutputDiagnose) then
+        call error_stop('Read_Ctrl_Option', 'output_level should be 0, 1, or 2.')
       end if
 
-      if (use_perturbed_traj .and. nmol > 1) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("nmol should be 1 &
-                   &if use_perturbed_traj = .true.")')
-        stop
+      if (use_reflection_state .and. nreflect == 0) then
+        call error_stop('Read_Ctrl_Option', &
+                        'reflection_state_ids should be specified if use_reflection_state = .true.')
       end if
 
-      if (use_reflection_state .and. nreflect < 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("reflect_state_ids should be specified &
-                   &if use_reflection_state = .true.")')
-        stop
-      end if
-
-      if (use_product_state .and. nproduct < 0) then
-        write(iw,'("Read_Ctrl_Option> Error.")')
-        write(iw,'("product_state_ids should be specified &
-                   &if use_product_state = .true.")')
-        stop
+      if (use_product_state .and. nproduct == 0) then
+        call error_stop('Read_Ctrl_Option', &
+                        'product_state_ids should be specified if use_product_state = .true.')
       end if
 
       if (output_histogram) then
-        if (check_senserr .or. check_blockave .or. check_cumulative) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("output_histogram should be turned off when&
-                    & check_senserr, check_blockave, or check_cumulative is true")')
-          stop
-        end if
-      end if
-
-      i = 0
-      if (check_senserr)    i = i + 1
-      if (check_blockave)   i = i + 1
-      if (check_cumulative) i = i + 1
-
-      if (i == 1) then
-        !if (.not. use_perturbed_traj) then
-        !  write(iw,'("Read_Ctrl_Option> Error.")')
-        !  write(iw,'("use_perturbed_traj should be turned on when &
-        !             &check_senserr, check_blockave, and check_cumulative is true.")')
-        !  stop
-        !end if
-      else if (i > 1) then
-         write(iw,'("Read_Ctrl_Option> Error.")')
-         write(iw,'("check_blockave, check_senserr, and check_cumulative &
-                    &can not be performed at the same time")')
-         stop
-      end if
-
-      if (check_cumulative) then
-        if (option%conv_check_type == ConvCheckTypeLength .and. ntraj_each_state(1) == NotSpecified) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("ntraj_each_state should be specified if conv_check_type = Length")')
-          stop
+        if (check_cumulative) then
+          call error_stop('Read_Ctrl_Option', &
+                          'output_histogram should be turned off when check_cumulative is true')
         end if
       end if
 
       if (calc_Pint .and. calc_Steady) then
         if (.not. option%check_cumulative) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("Calc_Pint and Calc_Steady can not be used at the same time.")')
-          stop
+          call error_stop('Read_Ctrl_Option', &
+                          'Calc_Pint and Calc_Steady can not be used at the same time.')
         end if
+      end if
+
+      if (use_weight_for_Kijk .and. weight_type == 2 .and. .not. update_weight) then
+        call error_stop('Read_Ctrl_Option', 'weight_type = 2 requires update_weight = .true.')
       end if
 
       if (use_constant_Qij) then
         if (calc_Pint .or. calc_Steady) then
-          write(iw,'("Read_Ctrl_Option> Error.")')
-          write(iw,'("use_constant_Qij can not be used &
-                     &when calc_Pint = .true. or calc_Steady = .true.")')
-          stop
+          call error_stop('Read_Ctrl_Option', &
+                          'use_constant_Qij can not be used when calc_Pint = .true. or calc_Steady = .true.')
         end if
       end if
 
       if (use_rsto_Rij) then
         if (option%input_type == InputTypeHistogram) then
-          !write(iw,'("Read_Ctrl_Option> Warning.")')
-          !write(iw,'("use_rsto_Rij = .true. is effective only if input_type = TIMESERIES.")')
-          !write(iw,'(">> changed to use_rsto_Rij = .false.")')
           option%use_rsto_Rij = .false.
         end if
 
-        !if (.not. option%use_perturbed_traj) then
-        !  write(iw,'("Read_Ctrl_Option> Error.")')
-        !  write(iw,'("use_rsto_Rij = .true. should  be used with use_perturbed_traj = .true.")')
-        !  stop
-        !end if 
       end if
 
       ! Memory allocation
@@ -825,8 +548,7 @@ module mod_ctrl
 
       ! Dummy
       !
-      integer :: istate, jstate, idm, imm, ierr
-      integer :: init
+      integer :: istate, idm, imm, ierr
 
 
       ! Setup
@@ -836,9 +558,7 @@ module mod_ctrl
       call seek_line(io, '&state', ierr)
 
       if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_State> Error.")')
-        write(iw,'("&state section is not found.")')
-        stop
+        call error_stop('Read_Ctrl_State', '&state section is not found.')
       end if
 
       istate                     = 0
@@ -917,7 +637,7 @@ module mod_ctrl
 
       ! Dummy
       !
-      integer :: istate, jstate, idm, iset, imm, ierr
+      integer :: ierr
       integer :: is, js
 
 
@@ -933,9 +653,7 @@ module mod_ctrl
       call seek_line(io, '&Qij_init', ierr)
 
       if (ierr /= 0) then
-        write(iw,'("Read_Ctrl_Qij_init> Error.")')
-        write(iw,'("&Qij_init section is not found.")')
-        stop
+        call error_stop('Read_Ctrl_Qij_init', '&Qij_init section is not found.')
       end if
 
       write(iw,*)
@@ -974,8 +692,7 @@ module mod_ctrl
       ! Check
       !
       if (input%ncv == 0) then
-        write(iw,'("Error. fcv should be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Input', 'fcv (or flist_cv) should be specified.')
       end if
 
       ! Print
@@ -985,7 +702,8 @@ module mod_ctrl
       do i = 1, input%ncv
         write(iw,'("fcv", 3x, i0, 3x, " = ", a)') i, trim(input%fcv(i)) 
       end do
-
+      write(iw,'("f_unperturbed_id = ", a)') trim(input%f_unperturbed_id)
+      write(iw,'("f_cQij           = ", a)') trim(input%f_cQij)
 
     end subroutine show_input
 !-----------------------------------------------------------------------
@@ -1001,8 +719,7 @@ module mod_ctrl
       ! Check
       !
       if (trim(output%fhead) == '') then
-        write(iw,'("Error. fhead should be specified.")')
-        stop
+        call error_stop('Read_Ctrl_Output', 'fhead should be specified.')
       end if
 
       ! Print
@@ -1013,6 +730,71 @@ module mod_ctrl
 
 
     end subroutine show_output
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    subroutine ids_to_mask(label, ids, use, n, mask, nid)
+!-----------------------------------------------------------------------
+!
+!  Convert a list of state ids (terminated by NotSpecified) to a
+!  logical mask of size n. If use = .false., the list is ignored.
+!
+!-----------------------------------------------------------------------
+      implicit none
+
+      character(*),         intent(in)  :: label
+      integer,              intent(in)  :: ids(:)
+      logical,              intent(in)  :: use
+      integer,              intent(in)  :: n
+      logical, allocatable, intent(out) :: mask(:)
+      integer,              intent(out) :: nid
+
+      ! Dummy
+      !
+      integer :: i
+
+
+      allocate(mask(n))
+      mask = .false.
+      nid  = 0
+
+      if (.not. use) return
+
+      write(iw,*)
+      do i = 1, size(ids)
+        if (ids(i) == NotSpecified) exit
+        if (ids(i) < 1 .or. ids(i) > n) then
+          call error_stop('Read_Ctrl_Option', trim(label)//' contains an invalid state id: '//str(ids(i)))
+        end if
+        write(iw,'(a, "  ", i0, " : ", i0)') trim(label), i, ids(i)
+        mask(ids(i)) = .true.
+        nid          = nid + 1
+      end do
+
+    end subroutine ids_to_mask
+!-----------------------------------------------------------------------
+
+!-----------------------------------------------------------------------
+    function get_opt_or_stop(name, val, list)
+!-----------------------------------------------------------------------
+      implicit none
+
+      integer                  :: get_opt_or_stop
+      character(*), intent(in) :: name
+      character(*), intent(in) :: val
+      character(*), intent(in) :: list(:)
+
+      ! Local
+      !
+      integer :: ierr
+
+
+      get_opt_or_stop = get_opt(val, list, ierr)
+      if (ierr /= 0) then
+        call error_stop('Read_Ctrl_Option', trim(name)//' = '//trim(val)//' is not available.')
+      end if
+
+    end function get_opt_or_stop
 !-----------------------------------------------------------------------
 
 end module

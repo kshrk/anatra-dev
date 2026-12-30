@@ -1,10 +1,23 @@
+!=======================================================================
+module mod_analyze_p0
+!=======================================================================
+  use mod_util
+  use mod_const
+  use mod_input
+  use mod_output
+  use mod_ctrl
+  use mod_iepdyn_type
+  implicit none
+
+  contains
+
 !-----------------------------------------------------------------------
-    subroutine calc_P0_from_Rij(option, boundary, f)
+    subroutine calc_P0_from_Rij(option, b, f)
 !-----------------------------------------------------------------------
       implicit none
 
       type(s_option),   intent(in)    :: option
-      type(s_boundary), intent(in)    :: boundary
+      type(s_boundary), intent(in)    :: b
       type(s_func),     intent(inout) :: f
 
       ! Local
@@ -15,7 +28,7 @@
       ! Dummy
       !
       integer :: istep, is, js
-      real(8) :: rval, weight
+      real(8) :: weight
 
       ! Arrays
       !
@@ -39,7 +52,7 @@
         weight      = option%state_weight(is) 
         f%P0(:, is) = weight
         do js = 1, nstate
-          if (.not. boundary%is_connected(js, is)) cycle
+          if (.not. b%is_connected(js, is)) cycle
 
           do istep = 1, nt_range
             rsum(js, is)    = rsum(js, is) - dt * f%R(istep - 1, js, is)
@@ -74,10 +87,10 @@
 
       ! Dummy
       !
-      integer :: is, js, id, istep
+      integer :: is, id, istep
 
 
-      if (.not. option%output_KRtcf) return
+      if (option%output_level < OutputIEFunc) return
 
       ! Setup
       !
@@ -110,3 +123,5 @@
     end subroutine write_P0
 !-----------------------------------------------------------------------
 
+end module mod_analyze_p0
+!=======================================================================
